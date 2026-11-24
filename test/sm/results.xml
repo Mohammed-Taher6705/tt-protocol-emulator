@@ -1,0 +1,39 @@
+<testsuites name="results">
+  <testsuite name="all" package="all">
+    <property name="random_seed" value="1795564345" />
+    <testcase name="test_straight_line" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="103" time="0.021848201751708984" sim_time_ns="680.0" ratio_time="31123.84294724896" />
+    <testcase name="test_loop_x_dec" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="111" time="0.02341485023498535" sim_time_ns="745.0" ratio_time="31817.41469722734" />
+    <testcase name="test_jmp_conditions" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="126" time="0.0742642879486084" sim_time_ns="2645.0" ratio_time="35616.04201780492" />
+    <testcase name="test_delay" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="164" time="0.027329683303833008" sim_time_ns="844.9999999999995" ratio_time="30918.762965741636" />
+    <testcase name="test_wrap" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="175" time="0.03947949409484863" sim_time_ns="735.0" ratio_time="18617.259842139272" />
+    <testcase name="test_enable_and_restart" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="187" time="0.03971266746520996" sim_time_ns="725.0" ratio_time="18256.139571463737" />
+    <testcase name="test_mov_ops_and_pc" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="205" time="0.035334110260009766" sim_time_ns="730.0" ratio_time="20659.92307796116" />
+    <testcase name="test_set_and_mov_pins" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="226" time="0.033705949783325195" sim_time_ns="700.0" ratio_time="20767.84675998953" />
+    <testcase name="test_mov_from_pins" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="244" time="0.05688309669494629" sim_time_ns="670.0" ratio_time="11778.542993063269" />
+    <testcase name="test_pull_out_pins_lsb" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="282" time="0.0365750789642334" sim_time_ns="750.0" ratio_time="20505.765708214098" />
+    <testcase name="test_autopull_msb" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="296" time="0.05668210983276367" sim_time_ns="1280.0" ratio_time="22582.08107948953" />
+    <testcase name="test_in_push_shift_right" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="319" time="0.02739715576171875" sim_time_ns="715.0" ratio_time="26097.59955444166" />
+    <testcase name="test_in_push_shift_left" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="327" time="0.0700383186340332" sim_time_ns="705.0" ratio_time="10065.918396525078" />
+    <testcase name="test_autopush" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="335" time="0.06140875816345215" sim_time_ns="715.0" ratio_time="11643.290328341753" />
+    <testcase name="test_push_stalls_when_rx_full" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="346" time="0.05748152732849121" sim_time_ns="890.0" ratio_time="15483.23507331135" />
+    <testcase name="test_pull_noblock_and_ifempty" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="358" time="0.04749011993408203" sim_time_ns="700.0" ratio_time="14739.908026587947" />
+    <testcase name="test_jmp_not_osre_and_status" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="369" time="0.04009604454040527" sim_time_ns="845.0" ratio_time="21074.397978296416" />
+    <testcase name="test_out_destinations" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="384" time="0.0477147102355957" sim_time_ns="730.0" ratio_time="15299.265077699496" />
+    <testcase name="test_sideset_basic" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="416" time="0.03228282928466797" sim_time_ns="700.0" ratio_time="21683.35351983693" />
+    <testcase name="test_sideset_beats_set" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="431" time="0.04401540756225586" sim_time_ns="670.0" ratio_time="15221.9424312349" />
+    <testcase name="test_spi_mode0_sideset_during_stall" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="440" time="0.047495365142822266" sim_time_ns="1365.0" ratio_time="28739.64640329301" />
+    <testcase name="test_wait_level_and_edge" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="469" time="0.01863241195678711" sim_time_ns="810.0" ratio_time="43472.63262955854" />
+    <testcase name="test_wait_timeout" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="486" time="0.041687965393066406" sim_time_ns="945.0" ratio_time="22668.4126003706" />
+    <testcase name="test_wait_no_timeout" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="502" time="0.032294511795043945" sim_time_ns="740.0" ratio_time="22914.11013414247" />
+    <testcase name="test_status_timeout_bit" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="513" time="0.04359579086303711" sim_time_ns="720.0" ratio_time="16515.355857678805" />
+    <testcase name="test_flag_set_wait_clear" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="522" time="0.015618085861206055" sim_time_ns="765.0" ratio_time="48981.674630192196" />
+    <testcase name="test_flag_set_and_wait" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="541" time="0.038898468017578125" sim_time_ns="760.0" ratio_time="19538.04452289889" />
+    <testcase name="test_clkdiv_integer" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="568" time="0.03995394706726074" sim_time_ns="1440.0" ratio_time="36041.4954141032" />
+    <testcase name="test_clkdiv_fractional" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="576" time="0.04717731475830078" sim_time_ns="1640.0" ratio_time="34762.47023388385" />
+    <testcase name="test_out_exec" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="585" time="0.01981067657470703" sim_time_ns="740.0" ratio_time="37353.59553266259" />
+    <testcase name="test_exec_jmp" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="596" time="0.01685786247253418" sim_time_ns="760.0" ratio_time="45082.82121996408" />
+    <testcase name="test_mov_exec" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="606" time="0.0455927848815918" sim_time_ns="760.0" ratio_time="16669.304188673326" />
+    <testcase name="test_host_exec_while_disabled" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="616" time="0.035056352615356445" sim_time_ns="720.0" ratio_time="20538.36027666506" />
+    <testcase name="test_set_lc_crc_and_status" classname="test_sm" file="/mnt/d/tt-protocol-emulator/test/sm/test_sm.py" lineno="634" time="0.02597355842590332" sim_time_ns="710.0" ratio_time="27335.492055332703" />
+  </testsuite>
+</testsuites>
