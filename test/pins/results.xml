@@ -1,0 +1,11 @@
+<testsuites name="results">
+  <testsuite name="all" package="all">
+    <property name="random_seed" value="1795817291" />
+    <testcase name="test_reset_state" classname="test_pins" file="/mnt/d/tt-protocol-emulator/test/pins/test_pins.py" lineno="47" time="0.0016362667083740234" sim_time_ns="15.0" ratio_time="9167.209675069213" />
+    <testcase name="test_latch_and_keep" classname="test_pins" file="/mnt/d/tt-protocol-emulator/test/pins/test_pins.py" lineno="56" time="0.0027892589569091797" sim_time_ns="75.0" ratio_time="26888.86229592273" />
+    <testcase name="test_highest_sm_wins" classname="test_pins" file="/mnt/d/tt-protocol-emulator/test/pins/test_pins.py" lineno="68" time="0.003044605255126953" sim_time_ns="55.000000000000014" ratio_time="18064.739232576354" />
+    <testcase name="test_uio_push_pull" classname="test_pins" file="/mnt/d/tt-protocol-emulator/test/pins/test_pins.py" lineno="78" time="0.0012683868408203125" sim_time_ns="35.0" ratio_time="27594.105263157893" />
+    <testcase name="test_uio_open_drain" classname="test_pins" file="/mnt/d/tt-protocol-emulator/test/pins/test_pins.py" lineno="88" time="0.0017788410186767578" sim_time_ns="35.0" ratio_time="19675.732475539473" />
+    <testcase name="test_pins_in_mapping" classname="test_pins" file="/mnt/d/tt-protocol-emulator/test/pins/test_pins.py" lineno="98" time="0.0024764537811279297" sim_time_ns="35.0" ratio_time="14133.112544526812" />
+  </testsuite>
+</testsuites>
