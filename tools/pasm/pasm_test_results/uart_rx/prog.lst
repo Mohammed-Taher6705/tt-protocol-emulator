@@ -1,0 +1,13 @@
+; tools\pasm\examples\uart_rx.pasm -- Protocol Emulator ISA v1.0 -- 10/64 words used
+; program uart_rx: words 0..9, wrap 0..9, side_set 0
+; addr  word   e op  delay opernd    source
+  00   0200E   0 001 00000 00001110  wait 0 pin 14           ; line falls: start bit
+  01   0EA27   0 111 01010 00100111  set x, 7 [10]           ; 11 ticks: lands mid-way through data bit 0
+  02   04001   0 010 00000 00000001  in pins, 1              ; sample one bit
+  03   00642   0 000 00110 01000010  jmp x-- bitloop [6]     ; 8 ticks per bit
+  04   000A8   0 000 00000 10101000  jmp pin good_stop       ; stop bit must read 1
+  05   0C020   0 110 00000 00100000  flag set 0, host        ; framing error: flag 0 and host IRQ
+  06   0208E   0 001 00000 10001110  wait 1 pin 14           ; wait for idle before re-arming
+  07   00000   0 000 00000 00000000  jmp start
+  08   04068   0 010 00000 01101000  in null, 8              ; right-align the byte
+  09   08020   0 100 00000 00100000  push block

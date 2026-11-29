@@ -1,0 +1,55 @@
+; tools\pasm\examples\demo_uart_spi_i2c_jtag.pasm -- Protocol Emulator ISA v1.0 -- 49/64 words used
+; program uart_tx: words 0..5, wrap 0..5, side_set 0
+; program spi_mode0: words 6..7, wrap 6..7, side_set 1
+; program i2c: words 8..40, wrap 8..40, side_set 1
+; program jtag: words 41..48, wrap 41..48, side_set 1
+; addr  word   e op  delay opernd    source
+  00   080A0   0 100 00000 10100000  pull block
+  01   0E600   0 111 00110 00000000  set pins, 0 [6]
+  02   0E027   0 111 00000 00100111  set x, 7
+  03   06001   0 011 00000 00000001  out pins, 1
+  04   00643   0 000 00110 01000011  jmp x-- uart_bitloop [6]
+  05   0E701   0 111 00111 00000001  set pins, 1 [7]
+  06   06101   0 011 00001 00000001  out pins, 1 side 0 [1]
+  07   05101   0 010 10001 00000001  in pins, 1 side 1 [1]
+  08   0F901   0 111 11001 00000001  set pins, 1 side 1 [9]
+  09   0F900   0 111 11001 00000000  set pins, 0 side 1 [9]
+  10   0A042   0 101 00000 01000010  nop side 0
+  11   080A0   0 100 00000 10100000  pull block side 0
+  12   0E027   0 111 00000 00100111  set x, 7 side 0
+  13   06801   0 011 01000 00000001  out pins, 1 side 0 [8]
+  14   0B142   0 101 10001 01000010  nop side 1 [1]
+  15   03686   0 001 10110 10000110  wait 1 pin 6 side 1 [6]
+  16   0004D   0 000 00000 01001101  jmp x-- i2c_wbit side 0
+  17   0E801   0 111 01000 00000001  set pins, 1 side 0 [8]
+  18   0B142   0 101 10001 01000010  nop side 1 [1]
+  19   13586   1 001 10101 10000110  wait 1 pin 6, T side 1 [5]
+  20   110E7   1 000 10000 11100111  jmp tmo i2c_bus_stuck side 1
+  21   110A5   1 000 10000 10100101  jmp pin i2c_nack side 1
+  22   0A042   0 101 00000 01000010  nop side 0
+  23   0E001   0 111 00000 00000001  set pins, 1 side 0
+  24   0E727   0 111 00111 00100111  set x, 7 side 0 [7]
+  25   0B142   0 101 10001 01000010  nop side 1 [1]
+  26   03386   0 001 10011 10000110  wait 1 pin 6 side 1 [3]
+  27   05201   0 010 10010 00000001  in pins, 1 side 1 [2]
+  28   00859   0 000 01000 01011001  jmp x-- i2c_rbit side 0 [8]
+  29   080A0   0 100 00000 10100000  pull block side 0
+  30   06801   0 011 01000 00000001  out pins, 1 side 0 [8]
+  31   0B142   0 101 10001 01000010  nop side 1 [1]
+  32   03686   0 001 10110 10000110  wait 1 pin 6 side 1 [6]
+  33   0A042   0 101 00000 01000010  nop side 0
+  34   0E900   0 111 01001 00000000  set pins, 0 side 0 [9]
+  35   0B942   0 101 11001 01000010  nop side 1 [9]
+  36   0F901   0 111 11001 00000001  set pins, 1 side 1 [9]
+  37   0D020   0 110 10000 00100000  flag set 0, host side 1
+  38   11002   1 000 10000 00000010  jmp i2c_stop side 1
+  39   0D021   0 110 10000 00100001  flag set 1, host side 1
+  40   11002   1 000 10000 00000010  jmp i2c_stop side 1
+  41   080A0   0 100 00000 10100000  pull block side 0
+  42   0A026   0 101 00000 00100110  mov x, osr side 0
+  43   0A0A3   0 101 00000 10100011  mov isr, null side 0
+  44   080A0   0 100 00000 10100000  pull block side 0
+  45   06102   0 011 00001 00000010  out pins, 2 side 0 [1]
+  46   05101   0 010 10001 00000001  in pins, 1 side 1 [1]
+  47   1004D   1 000 00000 01001101  jmp x-- jtag_bit side 0
+  48   08020   0 100 00000 00100000  push block side 0

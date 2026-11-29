@@ -1,0 +1,58 @@
+; tools\pasm\examples\demo_uart_spi_jtag_can.pasm -- Protocol Emulator ISA v1.0 -- 52/64 words used
+; program uart_tx: words 0..5, wrap 0..5, side_set 0
+; program spi_mode0: words 6..7, wrap 6..7, side_set 1
+; program jtag: words 8..15, wrap 8..15, side_set 1
+; program can_tx: words 16..51, wrap 16..51, side_set 0
+; addr  word   e op  delay opernd    source
+  00   080A0   0 100 00000 10100000  pull block
+  01   0E600   0 111 00110 00000000  set pins, 0 [6]
+  02   0E027   0 111 00000 00100111  set x, 7
+  03   06001   0 011 00000 00000001  out pins, 1
+  04   00643   0 000 00110 01000011  jmp x-- uart_bitloop [6]
+  05   0E701   0 111 00111 00000001  set pins, 1 [7]
+  06   06101   0 011 00001 00000001  out pins, 1 side 0 [1]
+  07   05101   0 010 10001 00000001  in pins, 1 side 1 [1]
+  08   080A0   0 100 00000 10100000  pull block side 0
+  09   0A026   0 101 00000 00100110  mov x, osr side 0
+  10   0A0A3   0 101 00000 10100011  mov isr, null side 0
+  11   080A0   0 100 00000 10100000  pull block side 0
+  12   06102   0 011 00001 00000010  out pins, 2 side 0 [1]
+  13   05101   0 010 10001 00000001  in pins, 1 side 1 [1]
+  14   0004C   0 000 00000 01001100  jmp x-- jtag_bit side 0
+  15   08020   0 100 00000 00100000  push block side 0
+  16   080A0   0 100 00000 10100000  pull block
+  17   0A026   0 101 00000 00100110  mov x, osr
+  18   0A0A3   0 101 00000 10100011  mov isr, null
+  19   0E061   0 111 00000 01100001  set lc, 1
+  20   0E066   0 111 00000 01100110  set lc, 6
+  21   080A0   0 100 00000 10100000  pull block
+  22   06F01   0 011 01111 00000001  out pins, 1 [15]
+  23   00FD6   0 000 01111 11010110  jmp !osre can_hdr [15]
+  24   080A0   0 100 00000 10100000  pull block
+  25   0606D   0 011 00000 01101101  out null, 13
+  26   06F01   0 011 01111 00000001  out pins, 1 [15]
+  27   00FDA   0 000 01111 11011010  jmp !osre can_dlc [15]
+  28   10023   1 000 00000 00100011  jmp !x can_crc_start
+  29   0005E   0 000 00000 01011110  jmp x-- can_data
+  30   080A0   0 100 00000 10100000  pull block
+  31   06068   0 011 00000 01101000  out null, 8
+  32   06F01   0 011 01111 00000001  out pins, 1 [15]
+  33   10FC0   1 000 01111 11000000  jmp !osre can_dbit [15]
+  34   0005E   0 000 00000 01011110  jmp x-- can_data
+  35   0E062   0 111 00000 01100010  set lc, 2
+  36   0A0C7   0 101 00000 11000111  mov osr, crc
+  37   06061   0 011 00000 01100001  out null, 1
+  38   06F01   0 011 01111 00000001  out pins, 1 [15]
+  39   10FC6   1 000 01111 11000110  jmp !osre can_cbit [15]
+  40   0A0CB   0 101 00000 11001011  mov osr, ~null
+  41   07D01   0 011 11101 00000001  out pins, 1 [29]
+  42   0A02E   0 101 00000 00101110  mov x, ~osr
+  43   1004D   1 000 00000 01001101  jmp x-- can_ack
+  44   07F01   0 011 11111 00000001  out pins, 1 [31]
+  45   0E060   0 111 00000 01100000  set lc, 0
+  46   0F601   0 111 10110 00000001  set pins, 1 [22]
+  47   04701   0 010 00111 00000001  in pins, 1 [7]
+  48   0E02A   0 111 00000 00101010  set x, 10
+  49   0EF01   0 111 01111 00000001  set pins, 1 [15]
+  50   10F51   1 000 01111 01010001  jmp x-- can_tail [15]
+  51   08020   0 100 00000 00100000  push block

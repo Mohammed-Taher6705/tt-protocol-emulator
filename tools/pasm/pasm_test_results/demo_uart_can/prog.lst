@@ -1,0 +1,63 @@
+; tools\pasm\examples\demo_uart_can.pasm -- Protocol Emulator ISA v1.0 -- 57/64 words used
+; program uart_tx: words 0..5, wrap 0..5, side_set 0
+; program uart_rx: words 6..15, wrap 6..15, side_set 0
+; program can_tx: words 16..51, wrap 16..51, side_set 0
+; program can_rx: words 52..56, wrap 52..56, side_set 0
+; addr  word   e op  delay opernd    source
+  00   080A0   0 100 00000 10100000  pull block              ; TX holds high while waiting for a byte
+  01   0E600   0 111 00110 00000000  set pins, 0 [6]         ; start bit ...
+  02   0E027   0 111 00000 00100111  set x, 7                ; ... 8 ticks in total
+  03   06001   0 011 00000 00000001  out pins, 1             ; one data bit
+  04   00643   0 000 00110 01000011  jmp x-- bitloop [6]     ; 8 ticks per bit
+  05   0E701   0 111 00111 00000001  set pins, 1 [7]         ; stop bit, 8 ticks
+  06   0200E   0 001 00000 00001110  wait 0 pin 14           ; line falls: start bit
+  07   0EA27   0 111 01010 00100111  set x, 7 [10]           ; 11 ticks: lands mid-way through data bit 0
+  08   04001   0 010 00000 00000001  in pins, 1              ; sample one bit
+  09   00648   0 000 00110 01001000  jmp x-- bitloop [6]     ; 8 ticks per bit
+  10   000AE   0 000 00000 10101110  jmp pin good_stop       ; stop bit must read 1
+  11   0C020   0 110 00000 00100000  flag set 0, host        ; framing error: flag 0 and host IRQ
+  12   0208E   0 001 00000 10001110  wait 1 pin 14           ; wait for idle before re-arming
+  13   00006   0 000 00000 00000110  jmp start
+  14   04068   0 010 00000 01101000  in null, 8              ; right-align the byte
+  15   08020   0 100 00000 00100000  push block
+  16   080A0   0 100 00000 10100000  pull block                  ; W0
+  17   0A026   0 101 00000 00100110  mov x, osr                  ; X = number of data bytes
+  18   0A0A3   0 101 00000 10100011  mov isr, null               ; clear the ACK result
+  19   0E061   0 111 00000 01100001  set lc, 1                   ; reset the CRC register
+  20   0E066   0 111 00000 01100110  set lc, 6                   ; stuffing on, CRC on
+  21   080A0   0 100 00000 10100000  pull block                  ; W1
+  22   06F01   0 011 01111 00000001  out pins, 1 [15]            ; SOF, ID, RTR, IDE, r0, DLC[3]
+  23   00FD6   0 000 01111 11010110  jmp !osre hdr [15]
+  24   080A0   0 100 00000 10100000  pull block                  ; W2
+  25   0606D   0 011 00000 01101101  out null, 13                ; skip the 13 unused top bits
+  26   06F01   0 011 01111 00000001  out pins, 1 [15]            ; DLC[2:0]
+  27   00FDA   0 000 01111 11011010  jmp !osre dlc [15]
+  28   10023   1 000 00000 00100011  jmp !x crc_start                ; no data bytes
+  29   0005E   0 000 00000 01011110  jmp x-- data                ; X = n - 1 (the target is the next word: this only decrements)
+  30   080A0   0 100 00000 10100000  pull block                  ; one data byte
+  31   06068   0 011 00000 01101000  out null, 8
+  32   06F01   0 011 01111 00000001  out pins, 1 [15]
+  33   10FC0   1 000 01111 11000000  jmp !osre dbit [15]
+  34   0005E   0 000 00000 01011110  jmp x-- data                ; next byte
+  35   0E062   0 111 00000 01100010  set lc, 2                   ; stuffing stays on, CRC off
+  36   0A0C7   0 101 00000 11000111  mov osr, crc                ; the 15-bit CRC sits in the low bits
+  37   06061   0 011 00000 01100001  out null, 1
+  38   06F01   0 011 01111 00000001  out pins, 1 [15]
+  39   10FC6   1 000 01111 11000110  jmp !osre cbit [15]
+  40   0A0CB   0 101 00000 11001011  mov osr, ~null              ; all ones: the CRC delimiter is a recessive bit
+  41   07D01   0 011 11101 00000001  out pins, 1 [29]            ; a pending stuff bit goes out first, otherwise the delimiter
+  42   0A02E   0 101 00000 00101110  mov x, ~osr                 ; X = 0 if a stuff bit went out, 1 if the delimiter did
+  43   1004D   1 000 00000 01001101  jmp x-- ack                 ; delimiter already sent
+  44   07F01   0 011 11111 00000001  out pins, 1 [31]            ; the delimiter, after the stuff bit
+  45   0E060   0 111 00000 01100000  set lc, 0                   ; no stuffing from here on
+  46   0F601   0 111 10110 00000001  set pins, 1 [22]            ; ACK slot: stay recessive for 75% of the bit
+  47   04701   0 010 00111 00000001  in pins, 1 [7]              ; sample the bus at the sample point: 0 = acknowledged
+  48   0E02A   0 111 00000 00101010  set x, 10                   ; ACK delimiter + 7 EOF + 3 intermission = 11 bit times
+  49   0EF01   0 111 01111 00000001  set pins, 1 [15]
+  50   10F51   1 000 01111 01010001  jmp x-- tail [15]
+  51   08020   0 100 00000 00100000  push block                  ; ACK result to the host
+  52   080A0   0 100 00000 10100000  pull block                  ; arm: number of samples - 1
+  53   0A026   0 101 00000 00100110  mov x, osr
+  54   02E04   0 001 01110 00000100  wait 0 pin 4 [14]           ; start of frame: falling edge, then move to the middle of the bit
+  55   04F01   0 010 01111 00000001  in pins, 1 [15]
+  56   10F57   1 000 01111 01010111  jmp x-- bit [15]            ; 32 ticks per sample
