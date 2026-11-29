@@ -20,7 +20,7 @@
  *   being driven. All pins reset to value 0, direction input (assertion A8).
  */
 
-module pe_pins #(localparam NSM = 4, localparam NPINS = 19)(
+module pe_pins #(parameter  NSM = 4, parameter  NPINS = 19)(
     input clk,rst_n,
     
     // from the state machines (packed: SM n uses [n*NPINS +: NPINS])
