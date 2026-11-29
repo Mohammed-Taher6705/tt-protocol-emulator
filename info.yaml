@@ -3,7 +3,7 @@ project:
   title:        "Protocol Emulator"      # Project title
   author:       "Mohammed Magdy, Mai Fakhry"      # Your name
   discord:      "mohammedtaher__20299, mai_salem"      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "Reprogrammable bit-banging protocol emulator (UART/SPI/I2C in firmware)"      # One line description of what your project does
+  description:  "Reprogrammable 4-SM protocol engine: UART, SPI, I2C, JTAG and CAN in firmware"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     60000000       # Clock frequency in Hz (or 0 if not applicable)
 
@@ -17,7 +17,6 @@ project:
   # Source files must be in ./src and you must list each source file separately, one per line.
   # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
   source_files:
-    source_files:
     - "pe_top.v"
     - "pe_host_spi.v"
     - "pe_regs.v"
