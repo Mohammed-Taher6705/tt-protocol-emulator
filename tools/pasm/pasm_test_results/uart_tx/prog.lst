@@ -1,0 +1,9 @@
+; tools\pasm\examples\uart_tx.pasm -- Protocol Emulator ISA v1.0 -- 6/64 words used
+; program uart_tx: words 0..5, wrap 0..5, side_set 0
+; addr  word   e op  delay opernd    source
+  00   080A0   0 100 00000 10100000  pull block              ; TX holds high while waiting for a byte
+  01   0E600   0 111 00110 00000000  set pins, 0 [6]         ; start bit ...
+  02   0E027   0 111 00000 00100111  set x, 7                ; ... 8 ticks in total
+  03   06001   0 011 00000 00000001  out pins, 1             ; one data bit
+  04   00643   0 000 00110 01000011  jmp x-- bitloop [6]     ; 8 ticks per bit
+  05   0E701   0 111 00111 00000001  set pins, 1 [7]         ; stop bit, 8 ticks

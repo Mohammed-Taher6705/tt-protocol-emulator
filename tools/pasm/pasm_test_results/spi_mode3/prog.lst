@@ -1,0 +1,8 @@
+; tools\pasm\examples\spi_mode3.pasm -- Protocol Emulator ISA v1.0 -- 5/64 words used
+; program spi_mode3: words 0..4, wrap 0..4, side_set 1
+; addr  word   e op  delay opernd    source
+  00   090A0   0 100 10000 10100000  pull block side 1       ; SCK idles high while waiting for a byte
+  01   0F027   0 111 10000 00100111  set x, 7 side 1
+  02   06101   0 011 00001 00000001  out pins, 1 side 0 [1]  ; falling edge: MOSI changes
+  03   05001   0 010 10000 00000001  in pins, 1 side 1       ; rising edge: sample MISO
+  04   01042   0 000 10000 01000010  jmp x-- bit side 1
