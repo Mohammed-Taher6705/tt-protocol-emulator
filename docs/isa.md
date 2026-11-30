@@ -224,7 +224,7 @@ Confirmed November 24 from the verification plan; the RTL and the reference mode
 6. **Several SMs enabled by one CTRL write:** their clock dividers start in phase.
 7. **Restart through CTRL:** clears PC to the start address, X, Y, ISR, OSR, the delay counter and the shift counters, but not the FIFOs. FIFO\_CLR (0x06) flushes them.
 
-**Behaviour clarifications.** Found while writing the RTL and confirmed by Mohammed and Mai on November 30. Most match the RP2040 PIO.
+**Behaviour clarifications.** Found while writing the RTL and confirmed by Mohammed and Mai (8–25 on November 30, 26–29 on December 1). Most match the RP2040 PIO.
 
 | # | Case | Behaviour |
 | --- | --- | --- |
@@ -246,6 +246,10 @@ Confirmed November 24 from the verification plan; the RTL and the reference mode
 | 23 | Host EXEC on a disabled SM | Still runs, on the next clock |
 | 24 | CLKDIV\_INT = 0 | Means 65536 |
 | 25 | WRAP\_TOP reset value | 63 (exception to rule 4) |
+| 26 | CRC\_LEN 0 or above 32 | Means 32 |
+| 27 | STUFF\_LEN 0; STUFF\_ERR lifetime | STUFF\_LEN 0 never stuffs. STUFF\_ERR stays set until SET LC with bit 0 (CRC reset) |
+| 28 | Which instructions the line-coding unit sees | Only 1-bit OUT PINS and IN PINS. In a stuff slot OUT PINS sends the stuff bit without shifting OSR or popping the TX FIFO; IN PINS drops the bit without shifting ISR |
+| 29 | Multi-byte config fields | Little-endian: the lowest offset holds bits 7:0 (CRC\_POLY 0x4599 = bytes 0x99, 0x45, 0, 0) |
 
 ## Paper check (task 9)
 
