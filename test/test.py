@@ -143,3 +143,78 @@ async def test_uart_tx_sends_A(dut):
     assert byte == 0x41, f"received {byte:#04x}, expected 0x41 ('A')"
     # FIFO_STAT: TX not full, RX empty
     assert (await host.read_regs(0x02, 1))[0] == 0x00
+
+
+# ---------------------------------------------------------------- line-coding unit, end to end
+
+def stuff(bits, n):
+    """CAN bit stuffing: after n identical bits insert the opposite bit; it starts the next run."""
+    out, last, run = [], None, 0
+    for b in bits:
+        if run == n:
+            last, run = 1 - last, 1
+            out.append(last)
+        if run and b == last:
+            run += 1
+        else:
+            last, run = b, 1
+        out.append(b)
+    return out
+
+
+def crc_model(bits, length, poly, init=0):
+    mask = (1 << length) - 1
+    crc = init & mask
+    for b in bits:
+        fb = ((crc >> (length - 1)) & 1) ^ b
+        crc = ((crc << 1) & mask) ^ (poly if fb else 0)
+    return crc
+
+
+SET_LC_ALL = 0xE067       # set lc, 0b00111: CRC reset, stuffing on, CRC on
+OUT_PINS_1 = 0x6001       # out pins, 1
+MOV_ISR_CRC = 0xA0A7      # mov isr, crc
+PUSH_BLOCK = 0x8020       # push block
+
+
+@cocotb.test()
+async def test_can_style_tx_stuffing_and_crc(dut):
+    """SM0 sends 32 bits with CAN stuffing (5) and CRC-15 on uo_out[4]; host reads the CRC back."""
+    await reset(dut)
+    host = Host(dut)
+    words = [0xF83F, 0x0155]                      # long runs of 1s and 0s force stuff bits
+    data = [(w >> (15 - i)) & 1 for w in words for i in range(16)]
+    expected = stuff(data, 5)
+
+    await host.write_pmem(0, [SET_LC_ALL, OUT_PINS_1])
+    # CLKDIV 4, WRAP_BOT 1, WRAP_TOP 1 (loop on the OUT), START 0, OUT base 12 count 1,
+    # SHIFTCTRL: OUT MSB first + autopull, STUFF_LEN 5, CRC_LEN 15, CRC_POLY 0x4599, CRC_INIT 0
+    cfg = [CLKDIV, 0, 0, 1, 1, 0, 0, 0, 12, 1, 0, 0, 0, 0, 0b0101, 0, 0, 5, 15, 0,
+           0x99, 0x45, 0, 0, 0, 0, 0, 0]
+    await host.write_regs(0x20, cfg)
+    await host.write_tx(0, words)
+
+    async def capture():
+        """First bit is 1: wait for the pin to rise, then sample the middle of each bit."""
+        while not (int(dut.uo_out.value) >> 4) & 1:
+            await FallingEdge(dut.clk)
+        await ClockCycles(dut.clk, CLKDIV // 2)
+        bits = []
+        for _ in range(len(expected)):
+            bits.append((int(dut.uo_out.value) >> 4) & 1)
+            await ClockCycles(dut.clk, CLKDIV)
+        return bits
+
+    sampler = cocotb.start_soon(capture())        # start before enabling: the enable lands mid-transfer
+    await host.write_regs(0x00, [0x01])           # enable SM0
+    line = await sampler
+    assert line == expected, f"line {line} != {expected}"
+
+    # stop SM0, then ask it (host EXEC) to push its CRC into the RX FIFO
+    await host.write_regs(0x00, [0x00])
+    await host.exec(0, MOV_ISR_CRC)
+    await host.exec(0, PUSH_BLOCK)
+    r = await host.xfer([READ_RX, 0, 0, 0, 0])
+    crc = (r[3] << 8) | r[4]
+    assert crc == crc_model(data, 15, 0x4599), f"CRC {crc:#06x}"
+    assert (await host.read_regs(0x01, 1))[0] & 0x08 == 0, "no STUFF_ERR on TX"

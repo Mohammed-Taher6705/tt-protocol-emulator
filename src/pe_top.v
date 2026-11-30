@@ -15,8 +15,10 @@
  *   12 SIDESET_BASE[4:0]  13 SIDESET_COUNT[1:0]
  *   14 SHIFTCTRL: [0] OUT MSB first, [1] IN MSB first, [2] autopull, [3] autopush
  *   15 PULL_THRESH[4:0]   16 PUSH_THRESH[4:0]
- *   17 STUFF_LEN   18 CRC_LEN   20-23 CRC_POLY   24-27 CRC_INIT   (line-coding unit, later)
+ *   17 STUFF_LEN   18 CRC_LEN   20-23 CRC_POLY   24-27 CRC_INIT   (line-coding unit;
+ *      multi-byte fields are little-endian: the lowest offset holds bits 7:0)
  */
+`default_nettype none
 
 module tt_um_mohammed_taher6705_protoemu (
     input  wire [7:0] ui_in,
@@ -61,6 +63,7 @@ module tt_um_mohammed_taher6705_protoemu (
 
     // ---------------------------------------------------------------- register file
     reg  [3:0]            flags;
+    wire [NUM_SM-1:0]     lc_stuff_err;
     wire [NUM_SM-1:0]     sm_en, sm_restart, tx_clr, rx_clr, sm_irq;
     wire [3:0]            host_flag_clr;
     wire [7:0]            pin_od;
@@ -71,7 +74,7 @@ module tt_um_mohammed_taher6705_protoemu (
         .reg_we(reg_we), .reg_waddr(reg_waddr), .reg_wdata(reg_wdata),
         .reg_raddr(reg_raddr), .reg_rdata(reg_rdata),
         .tx_full(tx_full), .rx_empty(rx_empty), .flags(flags),
-        .stuff_err({NUM_SM{1'b0}}),                       // line-coding unit: later
+        .stuff_err(lc_stuff_err),
         .err_tx_overflow(err_tx_overflow), .err_rx_underflow(err_rx_underflow),
         .sm_irq(|sm_irq),
         .sm_en(sm_en), .sm_restart(sm_restart), .tx_clr(tx_clr), .rx_clr(rx_clr),
@@ -128,6 +131,21 @@ module tt_um_mohammed_taher6705_protoemu (
             wire [255:0] c = sm_cfg[n*256 +: 256];
             wire        tx_rd_en, rx_wr_en;
             wire [15:0] tx_rd_data, rx_wr_data;
+            wire        lc_stuff_en, lc_crc_en, lc_crc_reset;
+            wire        lc_stuff_slot, lc_stuff_bit, lc_bit_valid, lc_bit;
+            wire [31:0] lc_crc;
+
+            pe_lc u_lc (
+                .clk(clk), .rst_n(rst_n),
+                .crc_reset(lc_crc_reset), .crc_en(lc_crc_en), .stuff_en(lc_stuff_en),
+                .bit_valid(lc_bit_valid), .bit_in(lc_bit),
+                .cfg_stuff_len(c[143:136]),                 // byte 17
+                .cfg_crc_len(c[151:144]),                   // byte 18
+                .cfg_crc_poly(c[191:160]),                  // bytes 20-23, byte 20 = bits 7:0
+                .cfg_crc_init(c[223:192]),                  // bytes 24-27, byte 24 = bits 7:0
+                .stuff_slot(lc_stuff_slot), .stuff_bit(lc_stuff_bit),
+                .stuff_err(lc_stuff_err[n]), .crc(lc_crc)
+            );
 
             pe_fifo #(.WIDTH(16), .DEPTH(4)) u_tx (
                 .clk(clk), .rst_n(rst_n), .clr(tx_clr[n]),
@@ -155,8 +173,10 @@ module tt_um_mohammed_taher6705_protoemu (
                 .rx_full(rx_full[n]), .rx_wr_en(rx_wr_en), .rx_wr_data(rx_wr_data),
                 .flags_in(flags), .flag_set(sm_flag_set[n*4 +: 4]),
                 .flag_clr(sm_flag_clr[n*4 +: 4]), .irq_pulse(sm_irq[n]),
-                .lc_stuff_en(), .lc_crc_en(), .lc_crc_reset(),
-                .lc_crc_value(16'd0), .lc_stuff_err(1'b0),          // line-coding unit: later
+                .lc_stuff_en(lc_stuff_en), .lc_crc_en(lc_crc_en), .lc_crc_reset(lc_crc_reset),
+                .lc_crc_value(lc_crc[15:0]), .lc_stuff_err(lc_stuff_err[n]),
+                .lc_stuff_slot(lc_stuff_slot), .lc_stuff_bit(lc_stuff_bit),
+                .lc_bit_valid(lc_bit_valid), .lc_bit(lc_bit),
                 .cfg_clkdiv_int({c[15:8], c[7:0]}), .cfg_clkdiv_frac(c[23:16]),
                 .cfg_wrap_bot(c[29:24]), .cfg_wrap_top(c[37:32]), .cfg_start(c[45:40]),
                 .cfg_set_base(c[52:48]), .cfg_set_count(c[58:56]),
@@ -173,3 +193,5 @@ module tt_um_mohammed_taher6705_protoemu (
     wire _unused = &{ena, 1'b0};
 
 endmodule
+
+`default_nettype wire
