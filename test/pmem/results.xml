@@ -1,9 +1,0 @@
-<testsuites name="results">
-  <testsuite name="all" package="all">
-    <property name="random_seed" value="1795816254" />
-    <testcase name="test_fill_and_read_all_ports" classname="test_pmem" file="/mnt/d/tt-protocol-emulator/test/pmem/test_pmem.py" lineno="44" time="0.00969839096069336" sim_time_ns="1915.0" ratio_time="197455.434387138" />
-    <testcase name="test_ports_are_independent" classname="test_pmem" file="/mnt/d/tt-protocol-emulator/test/pmem/test_pmem.py" lineno="61" time="0.01621389389038086" sim_time_ns="3275.0" ratio_time="201987.25994765168" />
-    <testcase name="test_walking_ones_all_17_bits" classname="test_pmem" file="/mnt/d/tt-protocol-emulator/test/pmem/test_pmem.py" lineno="77" time="0.0024518966674804688" sim_time_ns="505.0" ratio_time="205963.002722676" />
-    <testcase name="test_write_then_read_same_word" classname="test_pmem" file="/mnt/d/tt-protocol-emulator/test/pmem/test_pmem.py" lineno="90" time="0.0004277229309082031" sim_time_ns="30.0" ratio_time="70138.86287625418" />
-  </testsuite>
-</testsuites>

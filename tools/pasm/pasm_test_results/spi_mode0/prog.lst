@@ -1,5 +1,0 @@
-; tools\pasm\examples\spi_mode0.pasm -- Protocol Emulator ISA v1.0 -- 2/64 words used
-; program spi_mode0: words 0..1, wrap 0..1, side_set 1
-; addr  word   e op  delay opernd    source
-  00   06101   0 011 00001 00000001  out pins, 1 side 0 [1]  ; SCK low, MOSI changes
-  01   05101   0 010 10001 00000001  in pins, 1 side 1 [1]   ; SCK high, sample MISO

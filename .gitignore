@@ -15,3 +15,7 @@ test/gate_level_netlist.v
 test/fifo/sim_build/
 test/fifo/results.xml
 test/fifo/__pycache__/
+**/__pycache__/
+**/results.xml
+**/sim_build/
+tools/pasm/pasm_test_results/

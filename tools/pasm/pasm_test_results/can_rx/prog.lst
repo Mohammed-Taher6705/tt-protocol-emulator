@@ -1,8 +1,0 @@
-; tools\pasm\examples\can_rx.pasm -- Protocol Emulator ISA v1.0 -- 5/64 words used
-; program can_rx: words 0..4, wrap 0..4, side_set 0
-; addr  word   e op  delay opernd    source
-  00   080A0   0 100 00000 10100000  pull block                  ; arm: number of samples - 1
-  01   0A026   0 101 00000 00100110  mov x, osr
-  02   02E04   0 001 01110 00000100  wait 0 pin 4 [14]           ; start of frame: falling edge, then move to the middle of the bit
-  03   04F01   0 010 01111 00000001  in pins, 1 [15]
-  04   00F43   0 000 01111 01000011  jmp x-- bit [15]            ; 32 ticks per sample
