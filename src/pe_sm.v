@@ -84,6 +84,10 @@ module pe_sm #(
     output reg              lc_crc_reset,   // one-cycle pulse from SET LC bit 0
     input  wire [15:0]      lc_crc_value,   // low 16 bits of the CRC, for MOV src CRC
     input  wire             lc_stuff_err,   // for STATUS bit 2
+    input  wire             lc_stuff_slot,  // next line bit is a stuff bit
+    input  wire             lc_stuff_bit,   // value of that stuff bit (TX)
+    output wire             lc_bit_valid,   // one-clock strobe: a bit went out / came in
+    output wire             lc_bit,         // that bit
 
     // configuration (from the register file)
     input  wire [5:0]       cfg_wrap_top,
@@ -278,6 +282,14 @@ module pe_sm #(
     wire [4:0] isr_cnt_next = (isr_sum > 6'd16) ? 5'd16 : isr_sum[4:0];
     wire       in_autopush  = cfg_autopush & (isr_cnt_next >= push_th);
 
+    // ---------------------------------------------------------------- line-coding hooks
+    // The line-coding unit sees only 1-bit OUT PINS and IN PINS. In a stuff slot
+    // OUT PINS sends the stuff bit and leaves OSR alone; IN PINS drops the bit.
+    wire lc_out    = (opcode == OP_OUT) & (fld_hi == OUTD_PINS) & (nbits == 5'd1);
+    wire lc_in     = (opcode == OP_IN)  & (fld_hi == INS_PINS)  & (nbits == 5'd1);
+    wire out_stuff = lc_out & lc_stuff_slot;
+    wire in_stuff  = lc_in  & lc_stuff_slot;
+
     // ---------------------------------------------------------------- PUSH / PULL decisions
     wire pull_do   = ~pp_cond | osr_empty;        // PULL IFEMPTY skips when OSR not empty
     wire push_do   = ~pp_cond | isr_full;         // PUSH IFFULL skips when ISR not full
@@ -300,8 +312,8 @@ module pe_sm #(
     reg stall;
     always @(*) begin
         case (opcode)
-            OP_OUT:  stall = out_refill & tx_empty;
-            OP_IN:   stall = in_autopush & rx_full;
+            OP_OUT:  stall = out_refill & tx_empty & ~out_stuff;   // a stuff bit needs no data
+            OP_IN:   stall = in_autopush & rx_full & ~in_stuff;
             OP_PP:   stall = pp_pull ? (pull_do & pp_block & tx_empty)
                                      : (push_do & pp_block & rx_full);
             OP_WAIT: stall = ~wait_met & ~wait_timed_out;
@@ -338,8 +350,8 @@ module pe_sm #(
         rx_wr_data = isr;
         if (go) begin
             case (opcode)
-                OP_OUT: tx_rd_en = out_refill;
-                OP_IN:  if (in_autopush) begin
+                OP_OUT: tx_rd_en = out_refill & ~out_stuff;
+                OP_IN:  if (in_autopush & ~in_stuff) begin
                             rx_wr_en   = 1'b1;
                             rx_wr_data = isr_shifted;
                         end
@@ -352,6 +364,10 @@ module pe_sm #(
 
     // ---------------------------------------------------------------- SET LC pulse
     always @(*) lc_crc_reset = go & (opcode == OP_SET) & (fld_hi == SETD_LC) & imm5[0];
+
+    // ---------------------------------------------------------------- bit to the line-coding unit
+    assign lc_bit_valid = go & (lc_out | lc_in);
+    assign lc_bit       = lc_out ? (out_stuff ? lc_stuff_bit : out_data[0]) : in_pins16[0];
 
     // ---------------------------------------------------------------- flags
     always @(*) begin
@@ -375,7 +391,8 @@ module pe_sm #(
     wire [NPINS+31:0] set_data = {{(NPINS+27){1'b0}}, imm5} << cfg_set_base;
 
     wire [NPINS+31:0] out_mask = ((({{(NPINS+31){1'b0}}, 1'b1}) << cfg_out_count) - 1) << cfg_out_base;
-    wire [15:0]       grp_val  = (opcode == OP_MOV) ? mov_val : out_data;
+    wire [15:0]       grp_val  = (opcode == OP_MOV) ? mov_val :
+                                 out_stuff          ? {15'd0, lc_stuff_bit} : out_data;
     wire [NPINS+31:0] out_dat  = {{(NPINS+16){1'b0}}, grp_val} << cfg_out_base;
 
     wire [NPINS+31:0] ss_mask  = ((({{(NPINS+31){1'b0}}, 1'b1}) << cfg_sideset_count) - 1) << cfg_sideset_base;
@@ -504,8 +521,10 @@ module pe_sm #(
                     end
 
                     OP_OUT: begin
-                        osr     <= osr_shifted;
-                        osr_cnt <= osr_cnt_next;
+                        if (!out_stuff) begin               // a stuff bit leaves OSR as it is
+                            osr     <= osr_shifted;
+                            osr_cnt <= osr_cnt_next;
+                        end
                         case (fld_hi)
                             OUTD_X:   x  <= out_data;
                             OUTD_Y:   y  <= out_data;
@@ -522,7 +541,9 @@ module pe_sm #(
                     end
 
                     OP_IN: begin
-                        if (in_autopush) begin
+                        if (in_stuff) begin
+                            // stuff bit dropped: ISR unchanged
+                        end else if (in_autopush) begin
                             isr     <= 16'd0;
                             isr_cnt <= 5'd0;
                         end else begin
@@ -559,3 +580,5 @@ module pe_sm #(
     end
 
 endmodule
+
+`default_nettype wire

@@ -66,6 +66,8 @@ async def setup(dut, program, **cfg):
     dut.host_exec_instr.value = 0
     dut.lc_crc_value.value = 0
     dut.lc_stuff_err.value = 0
+    dut.lc_stuff_slot.value = 0
+    dut.lc_stuff_bit.value = 0
     dut.ext_in.value = 0
     dut.mem_we.value = 0
     dut.tx_wr_en.value = 0
@@ -648,3 +650,42 @@ async def test_set_lc_crc_and_status(dut):
     assert X(dut) == 0x1234, f"MOV CRC gave {X(dut):#x}"
     assert (Y(dut) >> 2) & 1 == 1, "STATUS bit 2 = STUFF_ERR"
     assert int(dut.lc_stuff_en.value) == 0 and int(dut.lc_crc_en.value) == 0
+
+
+@cocotb.test()
+async def test_lc_stuff_slot_out_and_in(dut):
+    """OUT PINS, 1 in a stuff slot sends the stuff bit and keeps OSR; IN PINS, 1 drops the bit."""
+    program = [PULL(), OUT(O_PINS, 1), OUT(O_PINS, 1), IN(I_PINS, 1), IN(I_PINS, 1),
+               JMP(ALWAYS, 5)]
+    await setup(dut, program, cfg_out_base=0, cfg_out_count=1, cfg_in_base=0)
+    dut.en.value = 0
+    await host_push(dut, 0b1)                      # OSR bit 0 = 1, LSB first
+    dut.lc_stuff_bit.value = 0
+    dut.en.value = 1
+    strobes = []
+    for _ in range(20):                            # stuff slot during the first OUT (pc 1) and first IN (pc 3)
+        await FallingEdge(dut.clk)
+        dut.lc_stuff_slot.value = 1 if int(dut.pc.value) in (1, 3) else 0
+        await ReadOnly()
+        if int(dut.lc_bit_valid.value):
+            strobes.append((int(dut.pc.value), int(dut.lc_bit.value), int(dut.pin_latch.value) & 1))
+    assert [s[:2] for s in strobes[:2]] == [(1, 0), (2, 1)], f"OUT strobes {strobes}"
+    assert int(dut.pin_latch.value) & 1 == 1, "last OUT sent the data bit 1"
+    assert int(dut.u_sm.osr_cnt.value) == 1, "OSR shifted once: the stuff OUT must not shift"
+    assert int(dut.u_sm.isr_cnt.value) == 1, "ISR shifted once: the stuff IN must be dropped"
+    assert len(strobes) == 4, "every 1-bit OUT/IN PINS strobes the LC unit, stuff or not"
+
+
+@cocotb.test()
+async def test_lc_bit_strobe(dut):
+    """lc_bit_valid pulses once per 1-bit OUT PINS / IN PINS, never for wider shifts."""
+    program = [SET(S_X, 0b101), MOV(D_OSR, SRC_X), OUT(O_PINS, 1), OUT(O_PINS, 1),
+               OUT(O_PINS, 2), IN(I_PINS, 1), JMP(ALWAYS, 6)]
+    await setup(dut, program, cfg_out_base=0, cfg_out_count=1, cfg_in_base=0)
+    seen = []
+    for _ in range(30):
+        await RisingEdge(dut.clk)
+        await ReadOnly()
+        if int(dut.lc_bit_valid.value):
+            seen.append(int(dut.lc_bit.value))
+    assert seen == [1, 0, 1], f"bits seen {seen}"   # OSR 0b101 LSB first, then IN reads pin = 1
