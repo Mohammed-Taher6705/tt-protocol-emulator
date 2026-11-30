@@ -32,14 +32,14 @@
     output reg reg_we,
     output reg [7:0] reg_waddr,
     output reg [7:0] reg_wdata,
-    output reg [7:0] reg_raddr,
+    output [7:0] reg_raddr,
     input [7:0] reg_rdata,
 
     // program memory
     output reg pmem_we,
     output reg [5:0] pmem_waddr,
     output reg [16:0] pmem_wdata,
-    output reg [5:0] pmem_raddr,
+    output [5:0] pmem_raddr,
     input [16:0] pmem_rdata,
 
     // TX FIFOs (host writes)
