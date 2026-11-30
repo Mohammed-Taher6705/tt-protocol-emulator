@@ -1,40 +1,38 @@
 # Protocol Emulator ISA v1.0
 
-2026-11-24 · Mohammed Magdy and Mai Fakhry
-
-The proposal is a PIO-style engine: 4 state machines (NUM_SM parameter, final count after the December 6 synthesis run), each running 17-bit instructions from a 64-word program memory with a per-instruction delay field, fed by host FIFOs and clocked through a fractional divider. It adds three things RP2040 PIO lacks: a wait with timeout, a hardware open-drain pin mode for I2C, and a line-coding unit that does bit stuffing and CRC in hardware for CAN, USB and Ethernet. Frozen on November 24, signed off by Mohammed and Mai; changes after this need both to agree.
+The proposal is a PIO-style engine: 4 state machines (NUM\_SM parameter, final count after the December 6 synthesis run), each running 17-bit instructions from a 64-word program memory with a per-instruction delay field, fed by host FIFOs and clocked through a fractional divider. It adds three things RP2040 PIO lacks: a wait with timeout, a hardware open-drain pin mode for I2C, and a line-coding unit that does bit stuffing and CRC in hardware for CAN, USB and Ethernet. Frozen on November 24, signed off by Mohammed and Mai; changes after this need both to agree.
 
 ## Block diagram
 
-![Block diagram](block_diagram.png)
+&#91;embedded content: block diagram · host link, 4 SMs, pin unit\]
 
-The host link writes program memory and the register file; each SM fetches its own instructions from the shared memory and drives the pins through one pin unit, which settles conflicts by the corner-case rules. The host's own pins (ui_in[2:0], uo_out[7:6]) bypass the pin unit.
+The host link writes program memory and the register file; each SM fetches its own instructions from the shared memory and drives the pins through one pin unit, which settles conflicts by the corner-case rules. The host's own pins (ui\_in\[2:0\], uo\_out\[7:6\]) bypass the pin unit.
 
 ## Machine model
 
-Four identical state machines (SM0 to SM3, set by NUM_SM) share one program memory and the 24 pins. A full-duplex UART alone takes two SMs (TX and RX), as does a CAN node, so four lets the demo run UART beside CAN, or UART beside SPI and I2C. Each SM owns the state below; the host (the demo board's RP2350) loads programs and moves data through the FIFOs.
+Four identical state machines (SM0 to SM3, set by NUM\_SM) share one program memory and the 24 pins. A full-duplex UART alone takes two SMs (TX and RX), as does a CAN node, so four lets the demo run UART beside CAN, or UART beside SPI and I2C. Each SM owns the state below; the host (the demo board's RP2350) loads programs and moves data through the FIFOs.
 
 | Element | Width | Purpose |
 | --- | --- | --- |
-| PC | 6 bits (64 words; set by the PMEM_AW parameter) | Program counter, with wrap_top and wrap_bottom registers for zero-cost loops |
+| PC | 6 bits (64 words; set by the PMEM\_AW parameter) | Program counter, with wrap\_top and wrap\_bottom registers for zero-cost loops |
 | X, Y | 16 bits each | Scratch and loop counters; 16 bits lets one loop count up to 65,535 cycles |
 | OSR | 16 bits | Output shift register, loaded from the TX FIFO, shifted out to pins |
 | ISR | 16 bits | Input shift register, filled from pins, pushed to the RX FIFO |
 | TX FIFO | 4 x 16 bits | Host to SM data (bytes to send, parameters) |
 | RX FIFO | 4 x 16 bits | SM to host data (bytes received, status) |
-| Clock divider | 16.8 fixed point | SM runs at f_clk / div; at 60 MHz, div = 65.1 gives 8 ticks per UART bit at 115,200 baud |
+| Clock divider | 16.8 fixed point | SM runs at f\_clk / div; at 50 MHz, div = 54.25 gives 8 ticks per UART bit at 115,200 baud |
 | Delay counter | 5 bits | Stalls the SM 0 to 31 ticks after an instruction |
 | Flags | 4 shared | SM to SM sync and host interrupt |
 | TIMEOUT flag | 1 bit | Set when a WAIT with timeout expires (new) |
 
-Pins are mapped per SM through config registers, as in PIO: OUT_BASE/OUT_COUNT, SET_BASE/SET_COUNT, IN_BASE, SIDESET_BASE/SIDESET_COUNT and JMP_PIN. Any of the 8 bidirectional pins can be put in open-drain mode (new): writing 0 drives low, writing 1 releases the pin (output enable off), which is what I2C SDA and SCL need with an external pull-up.
+Pins are mapped per SM through config registers, as in PIO: OUT\_BASE/OUT\_COUNT, SET\_BASE/SET\_COUNT, IN\_BASE, SIDESET\_BASE/SIDESET\_COUNT and JMP\_PIN. Any of the 8 bidirectional pins can be put in open-drain mode (new): writing 0 drives low, writing 1 releases the pin (output enable off), which is what I2C SDA and SCL need with an external pull-up.
 
 Config registers, shift direction (MSB or LSB first), autopull and autopush thresholds are written by the host before an SM is enabled. The host writes them over the link described in Host interface.
 
 **Line-coding unit (new).** Each SM has a small unit between its shift registers and its pins, controlled at run time with `SET LC`:
 
-- **Bit stuffing.** On output, after STUFF_LEN identical bits (5 for CAN, 6 for USB) the next `OUT pins` sends an opposite stuff bit and leaves OSR unshifted, so bit timing stays one bit per `OUT`. On input, `IN pins` drops the stuff bit instead of shifting it into ISR, and sets a STUFF_ERR status bit if the run is too long.
-- **CRC.** A CRC register of up to 32 bits, with configurable CRC_POLY, CRC_LEN and CRC_INIT, updates on every data bit that passes through OUT or IN. The program reads it with `MOV X, CRC`; a received CAN frame is good when the CRC reads 0. This covers CAN CRC-15; USB CRC-5 and CRC-16 and Ethernet CRC-32 also need reflected bit order and a final inversion, which LC must offer if those stretch goals are attempted.
+- **Bit stuffing.** On output, after STUFF\_LEN identical bits (5 for CAN, 6 for USB) the next `OUT pins` sends an opposite stuff bit and leaves OSR unshifted, so bit timing stays one bit per `OUT`. On input, `IN pins` drops the stuff bit instead of shifting it into ISR, and sets a STUFF\_ERR status bit if the run is too long.
+- **CRC.** A CRC register of up to 32 bits, with configurable CRC\_POLY, CRC\_LEN and CRC\_INIT, updates on every data bit that passes through OUT or IN. The program reads it with `MOV X, CRC`; a received CAN frame is good when the CRC reads 0. This covers CAN CRC-15; USB CRC-5 and CRC-16 and Ethernet CRC-32 also need reflected bit order and a final inversion, which LC must offer if those stretch goals are attempted.
 
 Estimated cost is 300 to 600 cells per SM, much less than widening the datapath to 32 bits.
 
@@ -48,24 +46,24 @@ The host talks to the chip as an SPI controller, and the chip is an SPI target. 
 
 | Signal | Direction | Pin |
 | --- | --- | --- |
-| HOST_CS_N | in | ui_in[0] |
-| HOST_SCK | in | ui_in[1] |
-| HOST_MOSI | in | ui_in[2] |
-| HOST_MISO | out | uo_out[7] |
-| HOST_IRQ | out, active high | uo_out[6] |
+| HOST\_CS\_N | in | ui\_in\[0\] |
+| HOST\_SCK | in | ui\_in\[1\] |
+| HOST\_MOSI | in | ui\_in\[2\] |
+| HOST\_MISO | out | uo\_out\[7\] |
+| HOST\_IRQ | out, active high | uo\_out\[6\] |
 
-**Timing.** SPI mode 0, MSB first. CS_N, SCK and MOSI pass through 2-flop synchronizers into the chip clock domain, so no second clock domain is needed. The cost is that host SCK must stay at or below f_clk / 8: 7.5 MHz at 60 MHz, because MISO must change within half an SCK period of the synchronized falling edge. Use 5 MHz for margin.
+**Timing.** SPI mode 0, MSB first. CS\_N, SCK and MOSI pass through 2-flop synchronizers into the chip clock domain, so no second clock domain is needed. The cost is that host SCK must stay at or below f\_clk / 8: 6.25 MHz at 50 MHz, because MISO must change within half an SCK period of the synchronized falling edge. Use 5 MHz for margin.
 
-**Transaction format.** Each transaction starts when CS_N falls: a command byte, an address byte, then data bytes, with the address auto-incrementing. Reads insert one dummy byte after the address so the chip has time to fetch.
+**Transaction format.** Each transaction starts when CS\_N falls: a command byte, an address byte, then data bytes, with the address auto-incrementing. Reads insert one dummy byte after the address so the chip has time to fetch.
 
 | Cmd | Name | Address byte | Data |
 | --- | --- | --- | --- |
-| 0x01 | WRITE_REG | register | 1+ bytes |
-| 0x02 | READ_REG | register | dummy, then 1+ bytes |
-| 0x03 | WRITE_PMEM | word address 0 to 63 | 3 bytes per word, bits 16:0 right-aligned |
-| 0x04 | READ_PMEM | word address | dummy, then 3 bytes per word (for verification) |
-| 0x05 | WRITE_TX | SM number | 2 bytes per FIFO entry |
-| 0x06 | READ_RX | SM number | dummy, then 2 bytes per entry |
+| 0x01 | WRITE\_REG | register | 1+ bytes |
+| 0x02 | READ\_REG | register | dummy, then 1+ bytes |
+| 0x03 | WRITE\_PMEM | word address 0 to 63 | 3 bytes per word, bits 16:0 right-aligned |
+| 0x04 | READ\_PMEM | word address | dummy, then 3 bytes per word (for verification) |
+| 0x05 | WRITE\_TX | SM number | 2 bytes per FIFO entry |
+| 0x06 | READ\_RX | SM number | dummy, then 2 bytes per entry |
 | 0x07 | EXEC | SM number | 2 bytes: one instruction run immediately |
 
 A write to a full TX FIFO or a read from an empty RX FIFO is dropped and sets an error bit in STATUS, so the host checks STATUS before bulk transfers.
@@ -74,48 +72,67 @@ A write to a full TX FIFO or a read from an empty RX FIFO is dropped and sets an
 
 | Address | Register | Contents |
 | --- | --- | --- |
-| 0x00 | CTRL | [3:0] SM enable, [7:4] SM restart (self-clearing) |
-| 0x01 | STATUS | Host error bits, line-coding STUFF_ERR |
-| 0x02 | FIFO_STAT | Per SM: TX full, RX not empty |
+| 0x00 | CTRL | \[3:0\] SM enable, \[7:4\] SM restart (self-clearing) |
+| 0x01 | STATUS | \[0\] TX overflow, \[1\] RX underflow, \[2\] SM IRQ (sticky, write 1 to clear), \[3\] STUFF\_ERR from any SM (read only) |
+| 0x02 | FIFO\_STAT | \[3:0\] TX full, \[7:4\] RX not empty, one bit per SM (read only) |
 | 0x03 | FLAGS | The 4 shared flags; host writes 1 to clear |
-| 0x04 | IRQ_EN | Which flags and FIFO events raise HOST_IRQ |
-| 0x05 | PIN_OD | Open-drain enable for uio[7:0] |
-| 0x06 | FIFO_CLR | [3:0] flush TX FIFO, [7:4] flush RX FIFO, per SM (self-clearing) |
-| 0x20 + 0x20 x n | SMn block | CLKDIV (int and frac), PINCTRL (bases and counts), JMP_PIN, EXECCTRL (wrap top and bottom, start address), SHIFTCTRL (directions, autopull and autopush thresholds), LC (stuff length, CRC poly, length and init) |
+| 0x04 | IRQ\_EN | \[3:0\] flags, \[7:4\] RX not empty per SM, that raise HOST\_IRQ; STATUS\[2\] always raises it |
+| 0x05 | PIN\_OD | Open-drain enable for uio\[7:0\] |
+| 0x06 | FIFO\_CLR | \[3:0\] flush TX FIFO, \[7:4\] flush RX FIFO, per SM (self-clearing) |
+| 0x20 + 0x20 x n | SMn block | CLKDIV (int and frac), PINCTRL (bases and counts), JMP\_PIN, EXECCTRL (wrap top and bottom, start address), SHIFTCTRL (directions, autopull and autopush thresholds), LC (stuff length, CRC poly, length and init) |
 
-Each SM block is 32 bytes (SM0 at 0x20 to SM3 at 0x80), enough for the 32-bit CRC fields; the exact byte layout is fixed during Phase 2 RTL.
+Each SM block is 32 bytes (SM0 at 0x20 to SM3 at 0x80). Byte layout, confirmed November 30 (offset from the block start):
 
-**Load and reset.** rst_n clears everything, with all SMs disabled. On the TT demo board a deselected design loses its state, so the host reloads after every select: write the program, write the config, set CTRL enable. A full 64-word program is 2 + 192 bytes, about 0.31 ms at 5 MHz. The host side runs on the RP2350 in MicroPython (the TT demo board's SDK): a loader script reads the assembler's output image and sends these transactions.
+| Offset | Field | Bits used |
+| --- | --- | --- |
+| 0, 1 | CLKDIV\_INT (low, high) | 16 |
+| 2 | CLKDIV\_FRAC | 8 |
+| 3 | WRAP\_BOT | 6 |
+| 4 | WRAP\_TOP | 6 |
+| 5 | START | 6 |
+| 6, 7 | SET\_BASE, SET\_COUNT | 5, 3 |
+| 8, 9 | OUT\_BASE, OUT\_COUNT | 5, 5 |
+| 10 | IN\_BASE | 5 |
+| 11 | JMP\_PIN | 5 |
+| 12, 13 | SIDESET\_BASE, SIDESET\_COUNT | 5, 2 |
+| 14 | SHIFTCTRL: \[0\] OUT MSB first, \[1\] IN MSB first, \[2\] autopull, \[3\] autopush | 4 |
+| 15, 16 | PULL\_THRESH, PUSH\_THRESH | 5, 5 |
+| 17, 18 | STUFF\_LEN, CRC\_LEN | 8, 8 |
+| 20–23 | CRC\_POLY | 32 |
+| 24–27 | CRC\_INIT | 32 |
+| 19, 28–31 | reserved, read 0 | — |
+
+**Load and reset.** rst\_n clears everything, with all SMs disabled. On the TT demo board a deselected design loses its state, so the host reloads after every select: write the program, write the config, set CTRL enable. A full 64-word program is 2 + 192 bytes, about 0.31 ms at 5 MHz. The host side runs on the RP2350 in MicroPython (the TT demo board's SDK): a loader script reads the assembler's output image and sends these transactions.
 
 ## Pin assignment
 
 Five pins are hard-wired to the host link; the other 19 form a protocol pin space P0 to P18 that any SM can map through its PINCTRL registers. The demo mapping below follows the Tiny Tapeout Pmod conventions, so standard SPI, I2C and UART Pmods plug straight in, and all five protocols can run at once without sharing a pin.
 
-**Rule behind the layout.** On the demo board the RP2350 drives every ui_in pin while it controls the design, so signals coming from an external device (JTAG TDO, CAN RX, SPI MISO, I2C) must enter through uio on the bidirectional Pmod. ui_in is reserved for signals that come from the RP2350 itself: the host link and the USB serial UART.
+**Rule behind the layout.** On the demo board the RP2350 drives every ui\_in pin while it controls the design, so signals coming from an external device (JTAG TDO, CAN RX, SPI MISO, I2C) must enter through uio on the bidirectional Pmod. ui\_in is reserved for signals that come from the RP2350 itself: the host link and the USB serial UART.
 
 | Pin | Index | Type | Demo use | Source of the convention |
 | --- | --- | --- | --- | --- |
-| ui_in[0] | host | in | HOST_CS_N |  |
-| ui_in[1] | host | in | HOST_SCK |  |
-| ui_in[2] | host | in | HOST_MOSI |  |
-| ui_in[3] | P14 | in | UART RX (from the RP2350's USB serial) | TT serial console pinout |
-| ui_in[4] to ui_in[7] | P15 to P18 | in | Spare, driven by the RP2350 for test stimulus |  |
-| uo_out[0] | P8 | out | JTAG TCK |  |
-| uo_out[1] | P9 | out | JTAG TMS |  |
-| uo_out[2] | P10 | out | JTAG TDI |  |
-| uo_out[3] | P11 | out | Spare (debug or SM status) |  |
-| uo_out[4] | P12 | out | UART TX (to the RP2350's USB serial) | TT serial console pinout |
-| uo_out[5] | P13 | out | CAN TX, to an external transceiver |  |
-| uo_out[6] | host | out | HOST_IRQ |  |
-| uo_out[7] | host | out | HOST_MISO |  |
-| uio[0] | P0 | bidir | SPI CS | TT SPI Pmod, top row |
-| uio[1] | P1 | bidir | SPI MOSI | TT SPI Pmod, top row |
-| uio[2] | P2 | bidir | SPI MISO | TT SPI Pmod, top row |
-| uio[3] | P3 | bidir | SPI SCK | TT SPI Pmod, top row |
-| uio[4] | P4 | bidir | CAN RX, from the transceiver | Replaces the optional I2C INT |
-| uio[5] | P5 | bidir | JTAG TDO | Replaces the optional I2C RESET |
-| uio[6] | P6 | bidir, open-drain | I2C SCL | TT I2C Pmod, bottom row |
-| uio[7] | P7 | bidir, open-drain | I2C SDA | TT I2C Pmod, bottom row |
+| ui\_in\[0\] | host | in | HOST\_CS\_N |  |
+| ui\_in\[1\] | host | in | HOST\_SCK |  |
+| ui\_in\[2\] | host | in | HOST\_MOSI |  |
+| ui\_in\[3\] | P14 | in | UART RX (from the RP2350's USB serial) | TT serial console pinout |
+| ui\_in\[4\] to ui\_in\[7\] | P15 to P18 | in | Spare, driven by the RP2350 for test stimulus |  |
+| uo\_out\[0\] | P8 | out | JTAG TCK |  |
+| uo\_out\[1\] | P9 | out | JTAG TMS |  |
+| uo\_out\[2\] | P10 | out | JTAG TDI |  |
+| uo\_out\[3\] | P11 | out | Spare (debug or SM status) |  |
+| uo\_out\[4\] | P12 | out | UART TX (to the RP2350's USB serial) | TT serial console pinout |
+| uo\_out\[5\] | P13 | out | CAN TX, to an external transceiver |  |
+| uo\_out\[6\] | host | out | HOST\_IRQ |  |
+| uo\_out\[7\] | host | out | HOST\_MISO |  |
+| uio\[0\] | P0 | bidir | SPI CS | TT SPI Pmod, top row |
+| uio\[1\] | P1 | bidir | SPI MOSI | TT SPI Pmod, top row |
+| uio\[2\] | P2 | bidir | SPI MISO | TT SPI Pmod, top row |
+| uio\[3\] | P3 | bidir | SPI SCK | TT SPI Pmod, top row |
+| uio\[4\] | P4 | bidir | CAN RX, from the transceiver | Replaces the optional I2C INT |
+| uio\[5\] | P5 | bidir | JTAG TDO | Replaces the optional I2C RESET |
+| uio\[6\] | P6 | bidir, open-drain | I2C SCL | TT I2C Pmod, bottom row |
+| uio\[7\] | P7 | bidir, open-drain | I2C SDA | TT I2C Pmod, bottom row |
 
 Index order puts the 8 bidirectional pins first (P0 to P7), then the 6 outputs (P8 to P13), then the 5 inputs (P14 to P18). Writing an input-only pin does nothing; reading an output-only pin returns the value being driven.
 
@@ -129,7 +146,7 @@ Every instruction is one 17-bit word and executes in one SM tick, plus its delay
 | --- | --- | --- |
 | 16 | ext | JMP: address bit 5. WAIT: T, timeout enable. Other opcodes: reserved, write 0 |
 | 15:13 | opcode | One of the 8 instructions below |
-| 12:8 | delay / side-set | Top SIDESET_COUNT bits (0 to 2) drive side-set pins in the same tick; the remaining bits are the delay: 0 to 31 ticks with no side-set, 0 to 15 with 1 bit, 0 to 7 with 2 |
+| 12:8 | delay / side-set | Top SIDESET\_COUNT bits (0 to 2) drive side-set pins in the same tick; the remaining bits are the delay: 0 to 31 ticks with no side-set, 0 to 15 with 1 bit, 0 to 7 with 2 |
 | 7:0 | operands | Instruction-specific, see the next section |
 
 Side-set is what makes clocked protocols fast: SPI can change SCK in the same instruction that shifts a data bit, so one bit costs two instructions. Longer gaps use a loop on X or Y.
@@ -138,26 +155,26 @@ Side-set is what makes clocked protocols fast: SPI can change SCK in the same in
 
 Eight opcodes cover pin read and write, waits, shifting, branches and loop counters. All take 1 tick plus delay; the Stalls column says when an instruction can hold the SM longer.
 
-| Opcode | Mnemonic | Operand bits [7:0] | Does | Stalls |
+| Opcode | Mnemonic | Operand bits \[7:0\] | Does | Stalls |
 | --- | --- | --- | --- | --- |
-| 000 | `JMP cond, addr` | [7:5] cond, {bit 16, [4:0]} addr | Branch if cond is true | No |
-| 001 | `WAIT pol, src, idx [, timeout]` | [16] T, [7] pol, [6:5] src, [4:0] idx | Wait until a pin level, pin edge or flag matches pol. With T=1, Y counts down each tick; at 0 the wait ends and TIMEOUT is set | Yes, until match or timeout |
-| 010 | `IN src, n` | [7:5] src, [4:0] n | Shift n bits (1 to 16; other values reserved) from src into ISR; autopush when the threshold is reached | Only on autopush to a full RX FIFO |
-| 011 | `OUT dst, n` | [7:5] dst, [4:0] n | Shift n bits (1 to 16) out of OSR into dst; autopull when the threshold is reached | Only on autopull from an empty TX FIFO |
-| 100 | `PUSH` / `PULL` | [7] 0=PUSH 1=PULL, [6] if-full / if-empty, [5] block | Move ISR to RX FIFO, or TX FIFO to OSR | If block=1 and FIFO full or empty |
-| 101 | `MOV dst, op, src` | [7:5] dst, [4:3] op, [2:0] src | Copy with optional invert or bit-reverse | No |
-| 110 | `FLAG mode, idx` | [7:6] mode, [5] host IRQ, [1:0] idx | Set, clear, or set-and-wait on one of 4 shared flags; optionally interrupt the host | Set-and-wait only |
-| 111 | `SET dst, data` | [7:5] dst, [4:0] data | Write a 5-bit immediate to pins, pin directions, X, Y or the LC control bits | No |
+| 000 | `JMP cond, addr` | \[7:5\] cond, {bit 16, \[4:0\]} addr | Branch if cond is true | No |
+| 001 | `WAIT pol, src, idx [, timeout]` | \[16\] T, \[7\] pol, \[6:5\] src, \[4:0\] idx | Wait until a pin level, pin edge or flag matches pol. With T=1, Y counts down each tick; at 0 the wait ends and TIMEOUT is set | Yes, until match or timeout |
+| 010 | `IN src, n` | \[7:5\] src, \[4:0\] n | Shift n bits (1 to 16; other values reserved) from src into ISR; autopush when the threshold is reached | Only on autopush to a full RX FIFO |
+| 011 | `OUT dst, n` | \[7:5\] dst, \[4:0\] n | Shift n bits (1 to 16) out of OSR into dst; autopull when the threshold is reached | Only on autopull from an empty TX FIFO |
+| 100 | `PUSH` / `PULL` | \[7\] 0=PUSH 1=PULL, \[6\] if-full / if-empty, \[5\] block | Move ISR to RX FIFO, or TX FIFO to OSR | If block=1 and FIFO full or empty |
+| 101 | `MOV dst, op, src` | \[7:5\] dst, \[4:3\] op, \[2:0\] src | Copy with optional invert or bit-reverse | No |
+| 110 | `FLAG mode, idx` | \[7:6\] mode, \[5\] host IRQ, \[1:0\] idx | Set, clear, or set-and-wait on one of 4 shared flags; optionally interrupt the host | Set-and-wait only |
+| 111 | `SET dst, data` | \[7:5\] dst, \[4:0\] data | Write a 5-bit immediate to pins, pin directions, X, Y or the LC control bits | No |
 
 Operand encodings:
 
 | Field | Values |
 | --- | --- |
-| JMP cond | 000 always, 001 X==0, 010 X!=0 then X-- (X--), 011 Y==0, 100 Y!=0 then Y-- (Y--), 101 JMP_PIN high, 110 OSR not empty, 111 TIMEOUT set (clears it) |
+| JMP cond | 000 always, 001 X==0, 010 X!=0 then X-- (X--), 011 Y==0, 100 Y!=0 then Y-- (Y--), 101 JMP\_PIN high, 110 OSR not empty, 111 TIMEOUT set (clears it) |
 | WAIT src | 00 pin level, 01 pin edge (pol=1 rising, pol=0 falling), 10 flag, 11 reserved; idx is the absolute pin index P0 to P18 for pins, or the flag number 0 to 3 |
 | IN src | 000 PINS, 001 X, 010 Y, 011 NULL (zeros), 100 ISR, 101 OSR, 110 to 111 reserved |
 | OUT dst | 000 PINS, 001 X, 010 Y, 011 NULL (discard), 100 PINDIRS, 101 PC, 110 ISR, 111 EXEC |
-| MOV dst / src | dst: PINS, X, Y, EXEC, PC, ISR, OSR, PINDIRS. src: PINS, X, Y, NULL, STATUS (bit 0 TX FIFO empty, bit 1 RX FIFO full, bit 2 STUFF_ERR, bit 3 TIMEOUT), ISR, OSR, CRC |
+| MOV dst / src | dst: PINS, X, Y, EXEC, PC, ISR, OSR, PINDIRS. src: PINS, X, Y, NULL, STATUS (bit 0 TX FIFO empty, bit 1 RX FIFO full, bit 2 STUFF\_ERR, bit 3 TIMEOUT), ISR, OSR, CRC |
 | MOV op | 00 none, 01 invert, 10 bit-reverse, 11 reserved |
 | FLAG mode | 00 set, 01 set and wait until cleared, 10 clear, 11 reserved |
 | SET dst | 000 PINS, 001 X, 010 Y, 011 LC (data bit 0 resets the CRC, bit 1 enables stuffing, bit 2 enables CRC), 100 PINDIRS, others reserved |
@@ -168,7 +185,7 @@ Operand encodings:
 
 UART TX and SPI mode 0 are sketched here; task 9 checked them in full on paper; see Paper check. Two conventions used below: side-set takes effect on an instruction's first tick even if it then stalls, and `nop` is an alias for `MOV Y, Y`.
 
-**UART TX, 8N1** (6 instructions, 8 ticks per bit, no side-set, OUT_BASE = SET_BASE = TX, LSB first):
+**UART TX, 8N1** (6 instructions, 8 ticks per bit, no side-set, OUT\_BASE = SET\_BASE = TX, LSB first):
 
 ```
 ; clkdiv = f_clk / (8 x baud)
@@ -193,7 +210,7 @@ bitloop:
 .wrap
 ```
 
-At div = 1 and 60 MHz this gives SCK = 15 MHz. Mode 3 is in Paper check.
+At div = 1 and 50 MHz this gives SCK = 12.5 MHz. Mode 3 is in Paper check.
 
 ## Corner-case rules
 
@@ -202,10 +219,33 @@ Confirmed November 24 from the verification plan; the RTL and the reference mode
 1. **Two SMs drive the same pin in the same tick:** the highest-numbered SM wins.
 2. **Side-set and OUT, SET or MOV write the same pin in one instruction:** side-set wins.
 3. **`IN pins` reads past P18:** those bits read as 0.
-4. **Reset values:** CLKDIV = 1.0, every other config field 0, shifts LSB first. An autopull or autopush threshold of 0 means 16.
+4. **Reset values:** CLKDIV = 1.0, every other config field 0, shifts LSB first. An autopull or autopush threshold of 0 means 16. Exception: WRAP\_TOP resets to 63, so a loaded program runs without wrap set-up.
 5. **Host reads an empty RX FIFO:** it returns 0x0000 and sets the STATUS error bit.
 6. **Several SMs enabled by one CTRL write:** their clock dividers start in phase.
-7. **Restart through CTRL:** clears PC to the start address, X, Y, ISR, OSR, the delay counter and the shift counters, but not the FIFOs. FIFO_CLR (0x06) flushes them.
+7. **Restart through CTRL:** clears PC to the start address, X, Y, ISR, OSR, the delay counter and the shift counters, but not the FIFOs. FIFO\_CLR (0x06) flushes them.
+
+**Behaviour clarifications.** Found while writing the RTL and confirmed by Mohammed and Mai on November 30. Most match the RP2040 PIO.
+
+| # | Case | Behaviour |
+| --- | --- | --- |
+| 8 | Restart and enable in the same CTRL write | Restart wins: the SM starts clean |
+| 9 | `JMP X--` / `JMP Y--` | Always decrements; the jump tests the old value |
+| 10 | OSR after reset or restart | Empty (shift count 16), so the first `PULL` loads it |
+| 11 | Non-blocking `PULL`, TX FIFO empty | OSR = X |
+| 12 | Non-blocking `PUSH`, RX FIFO full | Data dropped, ISR cleared |
+| 13 | `IN` / `OUT` bit count 0 or above 16 | Treated as 16 |
+| 14 | `OUT PINS` | Writes all OUT\_COUNT pins; bits above the shifted count are 0 |
+| 15 | MSB-first shifting | Data must be left-aligned in the 16-bit word (0xC300, not 0x00C3) |
+| 16 | `WAIT` on an edge | Catches an edge that happens between SM ticks |
+| 17 | `WAIT` source 11 | Does not wait (acts as a nop) |
+| 18 | 2 side-set bits | instr\[11\] drives the base pin |
+| 19 | `FLAG` set-and-wait | Sets the flag once, then waits for it to clear |
+| 20 | `WAIT` on a flag | Does not clear the flag; `FLAG` clear or the host clears it |
+| 21 | Host EXEC | Does not advance the PC |
+| 22 | `OUT EXEC` / `MOV EXEC` | Ignore the delay field; the executed instruction runs on the next tick |
+| 23 | Host EXEC on a disabled SM | Still runs, on the next clock |
+| 24 | CLKDIV\_INT = 0 | Means 65536 |
+| 25 | WRAP\_TOP reset value | 63 (exception to rule 4) |
 
 ## Paper check (task 9)
 
@@ -213,24 +253,24 @@ The ISA can express UART, SPI modes 0 and 3, and a full I2C controller, and all 
 
 ### Summary
 
-| Program | Words | Ticks per bit | Divider at 60 MHz | Resulting rate |
+| Program | Words | Ticks per bit | Divider at 50 MHz | Resulting rate |
 | --- | --- | --- | --- | --- |
-| UART TX 8N1 | 6 | 8 | 65.10 | 115,200 baud |
-| UART RX 8N1 | 10 | 8 | 65.10 | 115,200 baud |
-| SPI mode 0 | 2 | 4 | 1 | 15 MHz SCK |
-| SPI mode 3 | 5 | 4, plus 2 per byte | 1 | 15 MHz SCK |
-| I2C controller (start, write, read, stop) | 29 | 20 | 30 | 100 kHz |
-| I2C controller, fast mode | same | 20 | 8 | 375 kHz |
+| UART TX 8N1 | 6 | 8 | 54.25 | 115,200 baud |
+| UART RX 8N1 | 10 | 8 | 54.25 | 115,200 baud |
+| SPI mode 0 | 2 | 4 | 1 | 12.5 MHz SCK |
+| SPI mode 3 | 5 | 4, plus 2 per byte | 1 | 12.5 MHz SCK |
+| I2C controller (start, write, read, stop) | 29 | 20 | 25 | 100 kHz |
+| I2C controller, fast mode | same | 20 | 7 | 357 kHz |
 
 ### Gaps found
 
 | # | Finding | Resolution |
 | --- | --- | --- |
-| 1 | WAIT used a 4-bit pin index relative to IN_BASE. With the I2C pin map (SCL = P6, SDA = P7), IN_BASE must be SDA for reading data, so SCL sat below the base and WAIT could not reach it for clock stretching. | **ISA change:** WAIT now takes an absolute 5-bit pin index [4:0], and the timeout bit T moves to bit 16. Applied above. |
-| 2 | ISR is 16 bits and shifts right, so a received byte lands in ISR[15:8]. | Rule: `in null, 8` before `push` right-aligns it. Costs one word, no ISA change. |
+| 1 | WAIT used a 4-bit pin index relative to IN\_BASE. With the I2C pin map (SCL = P6, SDA = P7), IN\_BASE must be SDA for reading data, so SCL sat below the base and WAIT could not reach it for clock stretching. | **ISA change:** WAIT now takes an absolute 5-bit pin index \[4:0\], and the timeout bit T moves to bit 16. Applied above. |
+| 2 | ISR is 16 bits and shifts right, so a received byte lands in ISR\[15:8\]. | Rule: `in null, 8` before `push` right-aligns it. Costs one word, no ISA change. |
 | 3 | The autopull threshold is per SM, so an I2C program cannot autopull 8-bit data and 1-bit ACK values. | Rule: use explicit `pull` in the read path. |
 | 4 | A host-injected `EXEC JMP` reaches only words 0 to 31. | Rule: place program entry points (I2C start, read, stop) in the lower 32 words. |
-| 5 | At 400 kHz with div 7.5, SCL low is 1.25 µs, under the 1.3 µs I2C minimum. | Use div 8 (375 kHz), or retune delays in RTL bring-up. |
+| 5 | At 400 kHz with div 6.25, SCL low is 1.25 µs, under the 1.3 µs I2C minimum. | Use div 7 (357 kHz), or retune delays in RTL bring-up. |
 | 6 | SDA must not change in the same tick SCL falls. | Rule: drop SCL on the last instruction of a bit; change SDA on the next tick. Applied in the I2C code below. |
 | 7 | Found in review: the first UART TX sketch drove TX through side-set and OUT at once. By corner-case rule 2 side-set wins, so every data bit would have been overwritten. | Fixed: UART TX now uses SET for the start and stop bits and no side-set (6 words). Rule: never map side-set and OUT or SET to the same pin. |
 
@@ -240,7 +280,7 @@ Confirmed as required. Two programs depend on it: SPI mode 0 (`out` stall with S
 
 ### UART RX, 8N1
 
-No side-set; IN_BASE = JMP_PIN = RX (P14); ISR shifts right; autopush off.
+No side-set; IN\_BASE = JMP\_PIN = RX (P14); ISR shifts right; autopush off.
 
 ```
 .wrap_target
@@ -264,7 +304,7 @@ Timing: the first `in` runs 12 ticks after the edge, the middle of bit 0, and ea
 
 ### SPI controller, mode 3
 
-Side-set 1 bit = SCK; OUT_BASE = MOSI (P1); IN_BASE = MISO (P2); autopull off; autopush 8; MSB first. CS (P0) is driven around a transfer with `set pins` from the host via EXEC or a wrapper.
+Side-set 1 bit = SCK; OUT\_BASE = MOSI (P1); IN\_BASE = MISO (P2); autopull off; autopush 8; MSB first. CS (P0) is driven around a transfer with `set pins` from the host via EXEC or a wrapper.
 
 ```
 .wrap_target
@@ -277,11 +317,11 @@ bit:
 .wrap
 ```
 
-SCK is 2 ticks low, 2 ticks high per bit, so 15 MHz at div 1, with 2 extra high ticks between bytes.
+SCK is 2 ticks low, 2 ticks high per bit, so 12.5 MHz at div 1, with 2 extra high ticks between bytes.
 
 ### I2C controller
 
-Side-set 1 bit = SCL (P6); OUT_BASE = SET_BASE = IN_BASE = JMP_PIN = SDA (P7); both pins open-drain; MSB first; ISR shifts left, autopush 8; autopull off. At div 30 a tick is 0.5 µs, so a 20-tick bit is 10 µs (100 kHz). The host starts each routine with an injected `JMP`.
+Side-set 1 bit = SCL (P6); OUT\_BASE = SET\_BASE = IN\_BASE = JMP\_PIN = SDA (P7); both pins open-drain; MSB first; ISR shifts left, autopush 8; autopull off. At div 30 a tick is 0.5 µs, so a 20-tick bit is 10 µs (100 kHz). The host starts each routine with an injected `JMP`.
 
 ```
 start:                                  ; SCL and SDA released (bus idle)
@@ -327,9 +367,9 @@ The `bus_stuck` and `nack` handlers (one `flag set` with host IRQ each, then `jm
 
 All six were settled by the November 24 architecture freeze.
 
-1. **Program memory size.** Resolved November 23: 64 words x 17 bits in flip-flops, about 2K to 3K cells or under 10% of the budget, with the address width set by the PMEM_AW parameter. If the December 6 area run shows room for 256 words or more, switch to an IHP SRAM macro; the rules say SRAM can be more area-efficient for instruction memory.
+1. **Program memory size.** Resolved November 23: 64 words x 17 bits in flip-flops, about 2K to 3K cells or under 10% of the budget, with the address width set by the PMEM\_AW parameter. If the December 6 area run shows room for 256 words or more, switch to an IHP SRAM macro; the rules say SRAM can be more area-efficient for instruction memory.
 2. **Datapath width.** Resolved: 16 bits. Long JTAG chains and CAN frames move through the FIFOs in 16-bit pieces with autopull and autopush; 32 bits would cost about 1K to 1.5K extra cells per SM.
-3. **Number of SMs.** Resolved: target 4, set by the NUM_SM parameter. Develop with 2; fix the final count from the December 6 synthesis run, keeping total use under about 70% of the cell budget.
+3. **Number of SMs.** Resolved: target 4, set by the NUM\_SM parameter. Develop with 2; fix the final count from the December 6 synthesis run, keeping total use under about 70% of the cell budget.
 4. **Line-coding helpers.** Resolved: add bit stuffing and a configurable CRC per SM (see Machine model), needed for CAN. NRZI and Manchester are left out for now and can be added later if USB or Ethernet is attempted.
 5. **Novelty.** Resolved: the design is close to RP2040 PIO, and judging rewards unique capabilities, so the write-up says so openly and leads with what is new: WAIT timeout, hardware open-drain pins and the line-coding unit.
 6. **SPI mode 3** and the side-set-during-stall rule were confirmed in task 9; see Paper check.
