@@ -39,9 +39,6 @@
   "//": "Size cells for the slow corner (sign-off fails there); post-route repair is too slow for CI",
   "RSZ_CORNERS": ["nom_slow_1p08V_125C", "nom_fast_1p32V_m40C"],
 
-  "//": "Repair slew, capacitance and fanout after global routing (long wires).",
-  "//": "Post-route timing repair stays off: it made CI too slow.",
-  "RUN_POST_GRT_DESIGN_REPAIR": 1,
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
   "//": "!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!",
