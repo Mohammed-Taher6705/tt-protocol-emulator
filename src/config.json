@@ -39,8 +39,10 @@
   "//": "Size cells for the slow corner (sign-off fails there); post-route repair is too slow for CI",
   "RSZ_CORNERS": ["nom_slow_1p08V_125C", "nom_fast_1p32V_m40C"],
 
-  "//": "Antenna repair with diodes only: jumpers broke the routing guides (DRT-0218)",
-  "GRT_ANTENNA_REPAIR_DIODE_ONLY": 1,
+  "//": "LibreLane dev8 antenna repair moves cells after global routing without rerouting (DRT-0218).",
+  "//": "Insert diodes heuristically instead (re-runs placement and global routing); DRT fixes leftovers.",
+  "RUN_ANTENNA_REPAIR": 0,
+  "RUN_HEURISTIC_DIODE_INSERTION": 1,
 
   "//": "No post-GRT repair, so fix timing before routing: buffer long wires, keep setup margin",
   "DESIGN_REPAIR_MAX_WIRE_LENGTH": 400,
