@@ -72,7 +72,7 @@
     // ---------------------------------------------------------------- synchronisers
     reg [2:0] cs_s, sck_s;
     reg [1:0] mosi_s;
-    always @(posedge clk) begin
+    always @(posedge clk or negedge rst_n) begin
         if(!rst_n) begin
             cs_s <= 3'b111;
             sck_s <= 3'b000;
@@ -117,27 +117,54 @@
 
     wire is_read = (cmd == C_READ_REG) | (cmd == C_READ_PMEM) | (cmd == C_READ_RX);
 
-    always @(posedge clk) begin
-        // strobes default low
-        reg_we <= 1'b0;
-        pmem_we <= 1'b0;
-        tx_push <= 1'b0;
-        rx_pop <= 1'b0;
-        exec_valid <= 1'b0;
-        err_tx_overflow <= 1'b0;
-        err_rx_underflow <= 1'b0;
-
-        if(!rst_n || !cs_active) begin
-            bit_cnt <= 3'd0;
-            state <= S_CMD;
-            k <= 2'd0;
-            tx_next <= 8'h00;
-            tx_sr <= 8'h00;
+        always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            // one-clock strobes
+            reg_we           <= 1'b0;
+            pmem_we          <= 1'b0;
+            tx_push          <= 1'b0;
+            rx_pop           <= 1'b0;
+            exec_valid       <= 1'b0;
+            err_tx_overflow  <= 1'b0;
+            err_rx_underflow <= 1'b0;
+            // byte engine and transaction state
+            bit_cnt  <= 3'd0;
+            state    <= S_CMD;
+            k        <= 2'd0;
+            tx_next  <= 8'h00;
+            tx_sr    <= 8'h00;
             spi_miso <= 1'b0;
-            if(!rst_n) begin
-                cmd <= 8'h00;
-                addr <= 8'h00;
-            end
+            cmd      <= 8'h00;
+            addr     <= 8'h00;
+            // data registers: their reset value never matters (the strobes
+            // decide when they are used), but an async-reset block resets
+            // everything, and nothing starts as X in gate-level simulation
+            rx_sr      <= 8'h00;
+            reg_waddr  <= 8'h00;
+            reg_wdata  <= 8'h00;
+            pmem_waddr <= 6'd0;
+            pmem_wdata <= 17'd0;
+            tx_data    <= 16'h0000;
+            exec_instr <= 16'h0000;
+            item       <= 24'd0;
+        end else begin
+            // strobes default low
+            reg_we           <= 1'b0;
+            pmem_we          <= 1'b0;
+            tx_push          <= 1'b0;
+            rx_pop           <= 1'b0;
+            exec_valid       <= 1'b0;
+            err_tx_overflow  <= 1'b0;
+            err_rx_underflow <= 1'b0;
+
+            if (!cs_active) begin
+                // CS_N high: idle the byte engine; cmd and addr are kept
+                bit_cnt  <= 3'd0;
+                state    <= S_CMD;
+                k        <= 2'd0;
+                tx_next  <= 8'h00;
+                tx_sr    <= 8'h00;
+                spi_miso <= 1'b0;
         end else begin
             // ---- receive: sample MOSI on SCK rising
             if(sck_rise) begin
@@ -260,4 +287,5 @@
             end
         end
     end
+  end
 endmodule

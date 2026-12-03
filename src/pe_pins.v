@@ -60,7 +60,7 @@ module pe_pins #(parameter  NSM = 4, parameter  NPINS = 19)(
         end
     end
 
-    always @(posedge clk) begin
+    always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             val_q <= {NPINS{1'b0}};
             dir_q <= {NPINS{1'b0}};

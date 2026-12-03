@@ -33,6 +33,17 @@ module tt_um_mohammed_taher6705_protoemu (
     parameter NUM_SM = 4;
     localparam NPINS = 19;
 
+    // ---------------------------------------------------------------- reset synchronizer
+    // rst_n comes from a pin and is asynchronous to clk. Assert at once, release
+    // two clock edges after the pin rises, so every flop leaves reset on the same
+    // clean edge. Only these two flops see the pin; everything else uses rst_n_sync.
+    reg  [1:0] rst_sync;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) rst_sync <= 2'b00;
+        else        rst_sync <= {rst_sync[0], 1'b1};
+    end
+    wire rst_n_sync = rst_sync[1];
+
     // ---------------------------------------------------------------- host link
     wire        reg_we;
     wire [7:0]  reg_waddr, reg_wdata, reg_raddr, reg_rdata;
@@ -49,7 +60,7 @@ module tt_um_mohammed_taher6705_protoemu (
     wire [NUM_SM*16-1:0] rx_rdata;
 
     pe_host_spi #(.NSM(NUM_SM)) u_spi (
-        .clk(clk), .rst_n(rst_n),
+        .clk(clk), .rst_n(rst_n_sync),
         .spi_cs_n(ui_in[0]), .spi_sck(ui_in[1]), .spi_mosi(ui_in[2]), .spi_miso(host_miso),
         .reg_we(reg_we), .reg_waddr(reg_waddr), .reg_wdata(reg_wdata),
         .reg_raddr(reg_raddr), .reg_rdata(reg_rdata),
@@ -70,7 +81,7 @@ module tt_um_mohammed_taher6705_protoemu (
     wire [NUM_SM*256-1:0] sm_cfg;
 
     pe_regs #(.NSM(NUM_SM)) u_regs (
-        .clk(clk), .rst_n(rst_n),
+        .clk(clk), .rst_n(rst_n_sync),
         .reg_we(reg_we), .reg_waddr(reg_waddr), .reg_wdata(reg_wdata),
         .reg_raddr(reg_raddr), .reg_rdata(reg_rdata),
         .tx_full(tx_full), .rx_empty(rx_empty), .flags(flags),
@@ -99,7 +110,7 @@ module tt_um_mohammed_taher6705_protoemu (
     wire [5:0]              pin_uo;
 
     pe_pins #(.NSM(NUM_SM), .NPINS(NPINS)) u_pins (
-        .clk(clk), .rst_n(rst_n),
+        .clk(clk), .rst_n(rst_n_sync),
         .sm_val(sm_val), .sm_val_we(sm_val_we), .sm_dir(sm_dir), .sm_dir_we(sm_dir_we),
         .cfg_od(pin_od), .pins_in(pins_in),
         .ui_in(ui_in), .uo_out(pin_uo), .uio_in(uio_in), .uio_out(uio_out), .uio_oe(uio_oe)
@@ -119,8 +130,8 @@ module tt_um_mohammed_taher6705_protoemu (
             fclr = fclr | sm_flag_clr[f*4 +: 4];
         end
     end
-    always @(posedge clk) begin
-        if (!rst_n) flags <= 4'd0;
+    always @(posedge clk or negedge rst_n_sync) begin
+        if (!rst_n_sync) flags <= 4'd0;
         else        flags <= (flags | fset) & ~fclr & ~host_flag_clr;
     end
 
@@ -136,7 +147,7 @@ module tt_um_mohammed_taher6705_protoemu (
             wire [31:0] lc_crc;
 
             pe_lc u_lc (
-                .clk(clk), .rst_n(rst_n),
+                .clk(clk), .rst_n(rst_n_sync),
                 .crc_reset(lc_crc_reset), .crc_en(lc_crc_en), .stuff_en(lc_stuff_en),
                 .bit_valid(lc_bit_valid), .bit_in(lc_bit),
                 .cfg_stuff_len(c[143:136]),                 // byte 17
@@ -148,21 +159,21 @@ module tt_um_mohammed_taher6705_protoemu (
             );
 
             pe_fifo #(.WIDTH(16), .DEPTH(4)) u_tx (
-                .clk(clk), .rst_n(rst_n), .clr(tx_clr[n]),
+                .clk(clk), .rst_n(rst_n_sync), .clr(tx_clr[n]),
                 .wr_en(tx_push && tx_sm == n), .wr_data(tx_data),
                 .rd_en(tx_rd_en), .rd_data(tx_rd_data),
                 .full(tx_full[n]), .empty(tx_empty[n]), .level()
             );
 
             pe_fifo #(.WIDTH(16), .DEPTH(4)) u_rx (
-                .clk(clk), .rst_n(rst_n), .clr(rx_clr[n]),
+                .clk(clk), .rst_n(rst_n_sync), .clr(rx_clr[n]),
                 .wr_en(rx_wr_en), .wr_data(rx_wr_data),
                 .rd_en(rx_pop && rx_sm == n), .rd_data(rx_rdata[n*16 +: 16]),
                 .full(rx_full[n]), .empty(rx_empty[n]), .level()
             );
 
             pe_sm #(.NPINS(NPINS)) u_sm (
-                .clk(clk), .rst_n(rst_n),
+                .clk(clk), .rst_n(rst_n_sync),
                 .en(sm_en[n]), .restart(sm_restart[n]),
                 .pc(sm_pc[n*6 +: 6]), .instr_mem(sm_instr[n*17 +: 17]),
                 .host_exec(exec_valid && exec_sm == n), .host_exec_instr(exec_instr),

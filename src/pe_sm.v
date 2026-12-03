@@ -157,9 +157,12 @@ module pe_sm #(
     wire tick = (div_cnt == 16'd0);
     wire [8:0] frac_sum = {1'b0, frac_acc} + {1'b0, cfg_clkdiv_frac};
 
-    always @(posedge clk) begin
-        if (!rst_n || restart || !en) begin
-            div_cnt  <= 16'd0;                     // first tick comes at once when enabled, in phase
+        always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            div_cnt  <= 16'd0;
+            frac_acc <= 8'd0;
+        end else if (restart || !en) begin         // restart or disabled: back in phase,
+            div_cnt  <= 16'd0;                     // first tick comes at once when enabled
             frac_acc <= 8'd0;
         end else if (tick) begin
             frac_acc <= frac_sum[7:0];
@@ -434,7 +437,7 @@ module pe_sm #(
     end
 
     // ---------------------------------------------------------------- sequential
-    always @(posedge clk) begin
+    always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             pc        <= 6'd0;
             x         <= 16'd0;

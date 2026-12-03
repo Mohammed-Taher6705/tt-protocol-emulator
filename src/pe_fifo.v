@@ -7,9 +7,9 @@ module pe_fifo # (parameter WIDTH  = 16, parameter DEPTH  = 4 )
     output [$clog2(DEPTH):0] level
 );
 
-    localparam AW = $clog2(DEPTH);     // address width = 3 bits to index the FIFO's
+    localparam AW = $clog2(DEPTH);     // pointer width: 2 bits for DEPTH = 4
 
-    reg [WIDTH-1:0] mem [0:DEPTH-1];   // 16 packed & 8 unpacked -> mem = WIDTH x DEPTH bits
+    reg [WIDTH-1:0] mem [0:DEPTH-1];   // DEPTH entries of WIDTH bits
 
     reg [AW-1:0]    wr_ptr;
     reg [AW-1:0]    rd_ptr;
@@ -34,29 +34,32 @@ module pe_fifo # (parameter WIDTH  = 16, parameter DEPTH  = 4 )
     wire do_rd = rd_en & ~empty;
     wire do_wr = wr_en & (~full | do_rd);
 
-always @(posedge clk)
-begin
-    if(!rst_n || clr)
-    begin
-        wr_ptr <= {AW{1'b0}};
-        rd_ptr <= {AW{1'b0}};
-        count  <= {(AW+1){1'b0}};
-    end
-    else
-    begin
-        if (do_rd)
-            rd_ptr <= rd_ptr + 1'b1;
-        if (do_wr) 
-        begin
+    // Storage: no reset. Entries only matter once count says they are valid,
+    // so the array is a plain clocked block.
+    always @(posedge clk) begin
+        if (do_wr)
             mem[wr_ptr] <= wr_data;
-            wr_ptr      <= wr_ptr + 1'b1;
-        end
-
-        case ({do_wr, do_rd})
-            2'b10:   count <= count + 1'b1;   // write only
-            2'b01:   count <= count - 1'b1;   // read only
-            default: count <= count;          // both or neither
-        endcase
     end
-end
+
+    // Pointers and count: asynchronous reset. clr (FIFO_CLR) is an ordinary
+    // synchronous clear, so it is a separate branch after the reset.
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            wr_ptr <= {AW{1'b0}};
+            rd_ptr <= {AW{1'b0}};
+            count  <= {(AW+1){1'b0}};
+        end else if (clr) begin
+            wr_ptr <= {AW{1'b0}};
+            rd_ptr <= {AW{1'b0}};
+            count  <= {(AW+1){1'b0}};
+        end else begin
+            if (do_rd) rd_ptr <= rd_ptr + 1'b1;
+            if (do_wr) wr_ptr <= wr_ptr + 1'b1;
+            case ({do_wr, do_rd})
+                2'b10:   count <= count + 1'b1;   // write only
+                2'b01:   count <= count - 1'b1;   // read only
+                default: count <= count;          // both or neither
+            endcase
+        end
+    end
 endmodule

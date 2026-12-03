@@ -76,34 +76,39 @@
     wire [7:0] r_index  = reg_raddr - 8'h20;
 
     integer i;
-    always @(posedge clk) begin
-        sm_restart <= {NSM{1'b0}};
-        tx_clr <= {NSM{1'b0}};
-        rx_clr <= {NSM{1'b0}};
-        host_flag_clr <= 4'd0;
-        if(!rst_n) begin
-            ctrl_en <= 4'd0;
+        always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            ctrl_en       <= 4'd0;
             status_sticky <= 3'd0;
-            irq_en <= 8'd0;
-            pin_od_q <= 8'd0;
+            irq_en        <= 8'd0;
+            pin_od_q      <= 8'd0;
+            sm_restart    <= {NSM{1'b0}};
+            tx_clr        <= {NSM{1'b0}};
+            rx_clr        <= {NSM{1'b0}};
+            host_flag_clr <= 4'd0;
             for (i = 0; i < NSM*32; i = i + 1)
-                cfg[i] <= ((i % 32) == 0) ? 8'd1 : ((i % 32) == 4) ? 8'd63 : 8'd0;   
+                cfg[i] <= ((i % 32) == 0) ? 8'd1 : ((i % 32) == 4) ? 8'd63 : 8'd0;
         end else begin
+            // one-clock strobes: 0 unless a register write sets them this clock
+            sm_restart    <= {NSM{1'b0}};
+            tx_clr        <= {NSM{1'b0}};
+            rx_clr        <= {NSM{1'b0}};
+            host_flag_clr <= 4'd0;
+
             // sticky status bits
             if (err_tx_overflow)  status_sticky[0] <= 1'b1;
             if (err_rx_underflow) status_sticky[1] <= 1'b1;
             if (sm_irq)           status_sticky[2] <= 1'b1;
 
-            if(reg_we) begin
-                case(reg_waddr)
-
+            if (reg_we) begin
+                case (reg_waddr)
                     8'h00: begin
-                        ctrl_en <= reg_wdata[3:0];
+                        ctrl_en    <= reg_wdata[3:0];
                         sm_restart <= reg_wdata[4 +: NSM];
                     end
-                    8'h01: status_sticky <= status_sticky & ~reg_wdata[2:0]; // write 1 to clear
-                    8'h03: host_flag_clr <= reg_wdata[3:0]; // write 1 to clear
-                    8'h04: irq_en <= reg_wdata;
+                    8'h01: status_sticky <= status_sticky & ~reg_wdata[2:0];   // write 1 to clear
+                    8'h03: host_flag_clr <= reg_wdata[3:0];                    // write 1 to clear
+                    8'h04: irq_en   <= reg_wdata;
                     8'h05: pin_od_q <= reg_wdata;
                     8'h06: begin
                         tx_clr <= reg_wdata[0 +: NSM];

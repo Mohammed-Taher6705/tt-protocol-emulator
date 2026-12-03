@@ -69,25 +69,30 @@
     wire data_bit = bit_valid && !stuff_slot;  // a bit that counts as data
 
     // -------------------------------------------------------- 3. registers
-    always @(posedge clk) begin
-        if(!rst_n || !stuff_en) begin
-            run_cnt <= 8'd0;
+        always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            run_cnt  <= 8'd0;
             last_bit <= 1'b0;
-        end else if(bit_valid) begin
-            if(run_cnt != 8'd0 && bit_in == last_bit && !stuff_slot) begin
+        end else if (!stuff_en) begin                 // stuffing off: forget the run
+            run_cnt  <= 8'd0;
+            last_bit <= 1'b0;
+        end else if (bit_valid) begin
+            if (run_cnt != 8'd0 && bit_in == last_bit && !stuff_slot) begin
                 run_cnt <= (run_cnt == 8'hFF) ? run_cnt : run_cnt + 8'd1;   // run goes on
             end else begin
-                run_cnt <= 8'd1;                  // new run (or the stuff bit starts one)
+                run_cnt <= 8'd1;                      // new run (or the stuff bit starts one)
             end
             last_bit <= bit_in;
         end
     end
 
-    always @(posedge clk) begin
-        if (!rst_n || crc_reset)
+        always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
             stuff_err <= 1'b0;
+        else if (crc_reset)
+            stuff_err <= 1'b0;                        // SET LC crc_reset also clears the error
         else if (bit_valid && stuff_slot && bit_in == last_bit)
-            stuff_err <= 1'b1;                    // a stuff bit was missing
+            stuff_err <= 1'b1;                        // a stuff bit was missing
     end
 
     // ================================================================ CRC
@@ -109,7 +114,7 @@
     wire [31:0] crc_next  = ({crc_q[30:0], 1'b0} ^ (feedback ? cfg_crc_poly : 32'd0)) & mask;
 
     // -------------------------------------------------------- 6. register
-    always @(posedge clk )begin
+    always @(posedge clk or negedge rst_n) begin
         if(!rst_n) begin
             crc_q <= 32'd0;
             end
