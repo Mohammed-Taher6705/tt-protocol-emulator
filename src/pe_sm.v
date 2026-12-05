@@ -248,16 +248,42 @@ module pe_sm #(
     wire [15:0] osr_src    = out_refill ? tx_rd_data : osr;
     wire [4:0]  osr_cnt_src = out_refill ? 5'd0 : osr_cnt;
 
-    wire [31:0] nmask     = (32'd1 << nbits) - 32'd1;          // nbits ones
+    // Hand-built barrel shifters (5 stages of fixed shifts and muxes). Written with
+    // `<<`/`>>` by a variable, Yosys's resource sharing merged the OSR and ISR
+    // shifters into one and steered its inputs with stall/go, which put the
+    // shifter after the stall chain: the slow-corner critical path. Fixed shifts
+    // are plain wiring, so there is nothing for it to share.
+    function [15:0] shl16(input [15:0] v, input [4:0] n);
+        begin
+            shl16 = v;
+            if (n[0]) shl16 = {shl16[14:0], 1'b0};
+            if (n[1]) shl16 = {shl16[13:0], 2'b0};
+            if (n[2]) shl16 = {shl16[11:0], 4'b0};
+            if (n[3]) shl16 = {shl16[7:0],  8'b0};
+            if (n[4]) shl16 = 16'd0;                 // n = 16 (counts never exceed 16)
+        end
+    endfunction
+    function [15:0] shr16(input [15:0] v, input [4:0] n);
+        begin
+            shr16 = v;
+            if (n[0]) shr16 = {1'b0, shr16[15:1]};
+            if (n[1]) shr16 = {2'b0, shr16[15:2]};
+            if (n[2]) shr16 = {4'b0, shr16[15:4]};
+            if (n[3]) shr16 = {8'b0, shr16[15:8]};
+            if (n[4]) shr16 = 16'd0;
+        end
+    endfunction
+
+    wire [15:0] nmask     = ~shl16(16'hFFFF, nbits);           // nbits ones (16 -> 0xFFFF)
     reg  [15:0] out_data;                                      // bits shifted out, right-aligned
     reg  [15:0] osr_shifted;
     always @(*) begin
         if (cfg_out_msb) begin
-            out_data    = osr_src >> (5'd16 - nbits);
-            osr_shifted = osr_src << nbits;
+            out_data    = shr16(osr_src, 5'd16 - nbits);
+            osr_shifted = shl16(osr_src, nbits);
         end else begin
-            out_data    = osr_src & nmask[15:0];
-            osr_shifted = osr_src >> nbits;
+            out_data    = osr_src & nmask;
+            osr_shifted = shr16(osr_src, nbits);
         end
     end
     wire [5:0] osr_sum      = {1'b0, osr_cnt_src} + {1'b0, nbits};     // 6 bits: no overflow
@@ -275,11 +301,11 @@ module pe_sm #(
             default:  in_raw = 16'd0;            // NULL and reserved
         endcase
     end
-    wire [15:0] in_data = in_raw & nmask[15:0];
+    wire [15:0] in_data = in_raw & nmask;
     reg  [15:0] isr_shifted;
     always @(*) begin
-        if (cfg_in_msb) isr_shifted = (isr << nbits) | in_data;
-        else            isr_shifted = (isr >> nbits) | (in_data << (5'd16 - nbits));
+        if (cfg_in_msb) isr_shifted = shl16(isr, nbits) | in_data;
+        else            isr_shifted = shr16(isr, nbits) | shl16(in_data, 5'd16 - nbits);
     end
     wire [5:0] isr_sum      = {1'b0, isr_cnt} + {1'b0, nbits};
     wire [4:0] isr_cnt_next = (isr_sum > 6'd16) ? 5'd16 : isr_sum[4:0];
@@ -401,38 +427,50 @@ module pe_sm #(
     wire [NPINS+31:0] ss_mask  = ((({{(NPINS+31){1'b0}}, 1'b1}) << cfg_sideset_count) - 1) << cfg_sideset_base;
     wire [NPINS+31:0] ss_dat  = {{(NPINS+30){1'b0}}, ss_val} << cfg_sideset_base;
 
-    wire set_pins = go & (opcode == OP_SET) & (fld_hi == SETD_PINS);
-    wire set_dirs = go & (opcode == OP_SET) & (fld_hi == SETD_PINDIRS);
-    wire grp_pins = go & (((opcode == OP_MOV) & (fld_hi == MOVD_PINS)) |
-                          ((opcode == OP_OUT) & (fld_hi == OUTD_PINS)));
-    wire grp_dirs = go & (((opcode == OP_MOV) & (fld_hi == MOVD_PINDIRS)) |
-                          ((opcode == OP_OUT) & (fld_hi == OUTD_PINDIRS)));
+    // Which group an instruction writes depends only on its decode, not on `go`.
+    // `go` (the end of the long stall chain) gates only the write enables at the
+    // very end, so it no longer feeds the mask/data shifters. Values are don't-care
+    // where the enable is 0 (pe_pins only takes a bit whose enable is 1).
+    wire set_pins = (opcode == OP_SET) & (fld_hi == SETD_PINS);
+    wire set_dirs = (opcode == OP_SET) & (fld_hi == SETD_PINDIRS);
+    wire grp_pins = ((opcode == OP_MOV) & (fld_hi == MOVD_PINS)) |
+                    ((opcode == OP_OUT) & (fld_hi == OUTD_PINS));
+    wire grp_dirs = ((opcode == OP_MOV) & (fld_hi == MOVD_PINDIRS)) |
+                    ((opcode == OP_OUT) & (fld_hi == OUTD_PINDIRS));
 
+    reg [NPINS-1:0] val_d, val_we_d, dir_d, dir_we_d;    // before gating with go
     always @(*) begin
-        pin_val    = {NPINS{1'b0}};
-        pin_val_we = {NPINS{1'b0}};
-        pin_dir    = {NPINS{1'b0}};
-        pin_dir_we = {NPINS{1'b0}};
+        val_d    = {NPINS{1'b0}};
+        val_we_d = {NPINS{1'b0}};
+        dir_d    = {NPINS{1'b0}};
+        dir_we_d = {NPINS{1'b0}};
         if (set_pins) begin
-            pin_val_we = set_mask[NPINS-1:0];
-            pin_val    = set_data[NPINS-1:0] & set_mask[NPINS-1:0];
+            val_we_d = set_mask[NPINS-1:0];
+            val_d    = set_data[NPINS-1:0] & set_mask[NPINS-1:0];
         end
         if (set_dirs) begin
-            pin_dir_we = set_mask[NPINS-1:0];
-            pin_dir    = set_data[NPINS-1:0] & set_mask[NPINS-1:0];
+            dir_we_d = set_mask[NPINS-1:0];
+            dir_d    = set_data[NPINS-1:0] & set_mask[NPINS-1:0];
         end
         if (grp_pins) begin
-            pin_val_we = out_mask[NPINS-1:0];
-            pin_val    = out_dat[NPINS-1:0] & out_mask[NPINS-1:0];
+            val_we_d = out_mask[NPINS-1:0];
+            val_d    = out_dat[NPINS-1:0] & out_mask[NPINS-1:0];
         end
         if (grp_dirs) begin
-            pin_dir_we = out_mask[NPINS-1:0];
-            pin_dir    = out_dat[NPINS-1:0] & out_mask[NPINS-1:0];
+            dir_we_d = out_mask[NPINS-1:0];
+            dir_d    = out_dat[NPINS-1:0] & out_mask[NPINS-1:0];
         end
+    end
+
+    always @(*) begin
+        pin_dir    = dir_d;
+        pin_dir_we = dir_we_d & {NPINS{go}};
+        pin_val    = val_d;
+        pin_val_we = val_we_d & {NPINS{go}};
         // side-set: first tick of every instruction, stalled or not; applied last so it wins
         if (exec) begin
             pin_val_we = pin_val_we | ss_mask[NPINS-1:0];
-            pin_val    = (pin_val & ~ss_mask[NPINS-1:0]) | (ss_dat[NPINS-1:0] & ss_mask[NPINS-1:0]);
+            pin_val    = (val_d & ~ss_mask[NPINS-1:0]) | (ss_dat[NPINS-1:0] & ss_mask[NPINS-1:0]);
         end
     end
 
