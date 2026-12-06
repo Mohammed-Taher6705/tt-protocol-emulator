@@ -106,3 +106,21 @@ async def test_pins_in_mapping(dut):
     assert pins & 0xFF == 0xA5, "P0-P7 from uio_in"
     assert (pins >> 8) & 0x3F == 0b000100, "P8-P13 read back the driven value"
     assert (pins >> 14) & 0x1F == 0b10110, "P14-P18 from ui_in[7:3]"
+
+
+@cocotb.test()
+async def test_input_synchronizer_latency(dut):
+    """Rule 30: external inputs reach pins_in exactly 2 clocks after they change."""
+    await start(dut)
+    await FallingEdge(dut.clk)
+    dut.uio_in.value = 0x01                                # P0 rises
+    dut.ui_in.value = 0b10000_000                          # P18 rises
+    for clocks in (1, 2):
+        await FallingEdge(dut.clk)
+        await ReadOnly()
+        pins = int(dut.pins_in.value)
+        seen = (pins & 1, (pins >> 18) & 1)
+        if clocks == 1:
+            assert seen == (0, 0), "inputs must not be visible after 1 clock"
+        else:
+            assert seen == (1, 1), "inputs must be visible after 2 clocks"

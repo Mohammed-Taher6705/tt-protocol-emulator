@@ -78,7 +78,24 @@ module pe_pins #(parameter  NSM = 4, parameter  NPINS = 19)(
     // P8..P13 -> uo_out[5:0]
     assign uo_out  = val_q[13:8];
 
-    // what the SMs read
-    assign pins_in = {ui_in[7:3], val_q[13:8], uio_in};
+    // Input synchronizer: the external input pins (P0-P7 from uio_in, P14-P18 from
+    // ui_in[7:3]) change at any time, so they pass through two flip-flops before any
+    // SM sees them. This prevents metastability, and it moves the 4 ns input delay
+    // out of the SM logic (it was the last setup violation in the slow corner).
+    // Cost: the SMs see an input change 2 clocks later (rule 30).
+    reg [12:0] in_s1, in_s2;                 // {ui_in[7:3], uio_in}
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            in_s1 <= 13'd0;
+            in_s2 <= 13'd0;
+        end
+        else begin
+            in_s1 <= {ui_in[7:3], uio_in};
+            in_s2 <= in_s1;
+        end
+    end
+
+    // what the SMs read: synchronized inputs; P8-P13 are outputs read back from val_q
+    assign pins_in = {in_s2[12:8], val_q[13:8], in_s2[7:0]};
     
 endmodule

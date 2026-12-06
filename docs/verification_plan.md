@@ -12,6 +12,7 @@ The host driver sends the same transactions to the DUT and to the reference mode
 - **Reference model:** a SystemVerilog class per SM that executes the 17-bit instructions with the same tick timing as the RTL. It is the single source of expected behaviour, so it is written from the ISA doc, never from the RTL.
 - **Programs:** tests use the Python assembler's memory images, so the assembler is tested on every run.
 - **CI:** the cocotb test in the template's `test` folder covers program load and one UART loopback, so the Tiny Tapeout flow passes with open-source tools only.
+- **Status (December 1):** the skeleton is in `verif/`: interface with host and monitor clocking blocks, clock and reset driver, host SPI driver for all 7 commands, assembler image loader, SM config class, environment and base test with `+TEST` selection, watchdog and verdict. `run.do` assembles every example before compiling. Running tests: `t_host_cmds`, `t_load_program`, `t_load_examples`. Run with `do run.do <test>` in `verif/`.
 
 ## Features and checks
 
@@ -22,7 +23,7 @@ Every feature in ISA v1.0 has at least one directed test, and the reference mode
 | F1 | Host SPI link: all 7 commands, auto-increment, dummy byte on reads | Directed writes and read-backs; SPI driver checks MISO bytes | `t_host_cmds` | 1 |
 | F2 | Host errors: TX FIFO full, RX FIFO empty, CS raised mid-transaction, SCK at the f\_clk / 8 limit | Directed; STATUS error bits checked | `t_host_errors` | 1 |
 | F3 | Register map and reset values | Read every register after rst\_n; write and read back every R/W bit | `t_regs_reset`, `t_regs_rw` | 1 |
-| F4 | Program memory, 64 x 17 bits | Write and read back all words with walking-ones and random data | `t_pmem` | 1 |
+| F4 | Program memory, 64 x 17 bits | Write and read back all words with walking-ones and random data | `t_pmem`, t\_load\_examples | 1 |
 | F5 | JMP, all 8 conditions, taken and not taken | One directed program per condition; reference model compares PC every tick | `t_jmp` | 1 |
 | F6 | WAIT: pin level, pin edge, flag, timeout | Directed, including timeout expiring and not expiring; TIMEOUT flag checked | `t_wait` | 1 |
 | F7 | IN and OUT: every source and destination, bit counts 1 to 16, both shift directions | Directed sweep; reference model compares ISR and OSR | `t_in_out` | 1 |
@@ -37,11 +38,11 @@ Every feature in ISA v1.0 has at least one directed test, and the reference mode
 | F16 | FLAG: set, set-and-wait, clear; host IRQ and IRQ\_EN | Two SMs synchronizing through flags | `t_flags` | 1 |
 | F17 | Pin unit: open-drain, pin directions, input-only and output-only pins, edge detect; IN past P18 reads 0 (rule 3) | Directed; assertion A4 on open-drain | `t_pins` | 1 |
 | F18 | Four SMs running at once on shared program memory; two SMs driving one pin (rule 1) | Four independent programs; reference model per SM | `t_multi_sm` | 1 |
-| F19 | Reset mid-operation, the reload flow, restart through CTRL (rule 7), and FIFO\_CLR | rst\_n during activity, then reload and rerun | `t_reset_reload` | 1 |
+| F19 | Reset mid-operation, the reload flow, restart through CTRL (rule 7), and FIFO\_CLR | rst\_n during activity, then reload and rerun | `t_reset_reload`, t\_load\_program | 1 |
 | F20 | Bit stuffing and destuffing, STUFF\_ERR | Directed bit patterns with runs of 4, 5 and 6; CAN and USB lengths | `t_lc_stuff` | 2 |
-| F21 | CRC engine: CAN CRC-15, USB CRC-5 and CRC-16, Ethernet CRC-32 | Compare against a software CRC in the testbench for random data | `t_lc_crc` | 2 |
+| F21 | CRC engine, MSB first without reflection: CAN CRC-15, CRC-16/CCITT-FALSE, CRC-32/MPEG-2 (USB and Ethernet CRCs need bit reflection, which the unit does not have) | Compare against a software CRC in the testbench for random data | `t_lc_crc` | 2 |
 | F22 | UART TX and RX at 9,600 and 115,200 baud; framing error | Paper-check programs; UART monitor | `t_uart` | 1 |
-| F23 | SPI modes 0 and 3 at 1 and 15 MHz | Paper-check programs; SPI monitor plus an SPI target model | `t_spi` | 1 |
+| F23 | SPI modes 0 and 3 at 1 and 12.5 MHz | Paper-check programs; SPI monitor plus an SPI target model | `t_spi` | 1 |
 | F24 | I2C write, read, ACK and NACK, clock stretching, stuck-bus timeout | Paper-check program; I2C monitor plus an I2C target model that can stretch | `t_i2c` | 1 |
 | F25 | JTAG IDCODE read and a long DR shift | JTAG target model with a TAP state machine | `t_jtag` | 2 |
 | F26 | CAN frame transmit and receive, with arbitration loss | CAN bus model with a second node | `t_can` | 3 |
@@ -131,7 +132,7 @@ Mohammed confirmed these rules on November 24; the reference model and the RTL b
 6. **Several SMs enabled by one CTRL write:** their clock dividers start in phase.
 7. **Restart through CTRL:** clears PC to the start address, X, Y, ISR, OSR, the delay counter and the shift counters, but not the FIFOs. A new FIFO\_CLR register (0x06) flushes them: bits \[3:0\] TX, bits \[7:4\] RX, self-clearing.
 
-**Behaviour clarifications 8–29** (ISA doc, 8–25 confirmed on November 30, 26–29 on December 1) each get one directed test. The reference model must follow them too.
+**Behaviour clarifications 8–30** (ISA doc, 8–25 confirmed on November 30, 26–29 on December 1, 30 on December 6) each get one directed test. The reference model must follow them too.
 
 | # | Directed test checks |
 | --- | --- |
@@ -157,5 +158,6 @@ Mohammed confirmed these rules on November 24; the reference model and the RTL b
 | 27 | STUFF\_LEN 0 never stuffs; 6 identical RX bits set STUFF\_ERR, which holds until CRC reset (test/lc) |
 | 28 | Stuff-slot OUT keeps OSR, stuff-slot IN drops the bit, no strobe for 2-bit OUT (test/sm) |
 | 29 | CRC\_POLY written as 0x99, 0x45, 0, 0 over SPI gives CRC-15/CAN results (chip test) |
+| 30 | An input change on P0 and P18 is not visible in pins\_in after 1 clock and is visible after 2 (test/pins); monitors and the reference model add the same 2-clock input delay |
 
 STATUS bits (\[0\] TX overflow, \[1\] RX underflow, \[2\] SM IRQ, \[3\] STUFF\_ERR) and the SM config byte layout are in the ISA doc's register map; the host-link tests check both.
