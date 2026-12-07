@@ -218,3 +218,18 @@ async def test_can_style_tx_stuffing_and_crc(dut):
     crc = (r[3] << 8) | r[4]
     assert crc == crc_model(data, 15, 0x4599), f"CRC {crc:#06x}"
     assert (await host.read_regs(0x01, 1))[0] & 0x08 == 0, "no STUFF_ERR on TX"
+
+
+@cocotb.test()
+async def test_config_unused_bits_read_zero(dut):
+    """Rule 31: config bits with no hardware read back 0; reserved bytes read 0."""
+    await reset(dut)
+    host = Host(dut)
+    # SM1 block: byte 4 WRAP_TOP (6 bits), byte 7 SET_COUNT (3), byte 13 SIDESET_COUNT (2),
+    # byte 14 SHIFTCTRL (4), byte 19 reserved, byte 20 CRC_POLY (8)
+    await host.write_regs(0x40, [0xFF] * 32)
+    got = await host.read_regs(0x40, 32)
+    assert got[4] == 0x3F and got[7] == 0x07 and got[13] == 0x03 and got[14] == 0x0F
+    assert got[19] == 0x00 and got[28:32] == [0, 0, 0, 0]
+    assert got[20] == 0xFF and got[0] == 0xFF
+    assert (await host.read_regs(0x24, 1))[0] == 63, "SM0 WRAP_TOP reset value unchanged"

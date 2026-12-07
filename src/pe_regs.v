@@ -14,6 +14,11 @@
  * HOST_IRQ = any enabled flag | any enabled RX-not-empty | STATUS[2].
  * Reset: everything 0 except, in every SM block, CLKDIV_INT = 1 (rule 4) and
  * WRAP_TOP = 63, so a program longer than one word runs without wrap config.
+ *
+ * Only the config bits the hardware uses are stored (cfg_mask below). The other
+ * bits, and the reserved bytes 19 and 28-31, always read 0 (rule 31). Synthesis
+ * then drops their flip-flops, which saves 79 flip-flops per SM and shrinks the
+ * read-back multiplexer: less wiring in a congested design.
  */
 
  module pe_regs #(parameter NSM = 4)(
@@ -51,7 +56,23 @@
     reg [2:0] status_sticky;
     reg [7:0] irq_en;
     reg [7:0] pin_od_q;
-    reg [7:0] cfg [0:NSM*32-1];
+
+    // bits of each SM-block byte that exist in hardware (see the layout in pe_top.v)
+    function [7:0] cfg_mask(input [4:0] b);
+        case (b)
+            5'd0, 5'd1, 5'd2:         cfg_mask = 8'hFF;   // CLKDIV_INT lo/hi, CLKDIV_FRAC
+            5'd3, 5'd4, 5'd5:         cfg_mask = 8'h3F;   // WRAP_BOT, WRAP_TOP, START (6-bit addresses)
+            5'd7:                     cfg_mask = 8'h07;   // SET_COUNT
+            5'd6, 5'd8, 5'd9, 5'd10,
+            5'd11, 5'd12, 5'd15, 5'd16: cfg_mask = 8'h1F; // bases, OUT_COUNT, JMP_PIN, thresholds
+            5'd13:                    cfg_mask = 8'h03;   // SIDESET_COUNT
+            5'd14:                    cfg_mask = 8'h0F;   // SHIFTCTRL
+            5'd17, 5'd18:             cfg_mask = 8'hFF;   // STUFF_LEN, CRC_LEN (values above 32 are checked)
+            5'd20, 5'd21, 5'd22, 5'd23,
+            5'd24, 5'd25, 5'd26, 5'd27: cfg_mask = 8'hFF; // CRC_POLY, CRC_INIT
+            default:                  cfg_mask = 8'h00;   // reserved: 19, 28-31
+        endcase
+    endfunction
 
     // per-SM status, zero-extended to 4 bits
     wire [NSM-1:0] rx_ne = ~rx_empty;
@@ -62,20 +83,29 @@
     assign pin_od = pin_od_q;
     assign host_irq = |(flags & irq_en[3:0]) | |(rx_ne4 & irq_en[7:4]) | status_sticky[2];
 
+
+    // One register per config byte. The mask is a constant per byte, so synthesis
+    // removes every flip-flop whose bit is masked off (it can only ever hold 0).
     genvar g;
     generate
         for (g = 0; g < NSM*32; g = g + 1) begin : g_cfg
-            assign sm_cfg[g*8 +: 8] = cfg[g];
+            localparam [7:0] M   = cfg_mask(g % 32);
+            localparam [7:0] RST = ((g % 32) == 0) ? 8'd1 : ((g % 32) == 4) ? 8'd63 : 8'd0;
+            reg [7:0] q;
+            always @(posedge clk or negedge rst_n) begin
+                if (!rst_n)
+                    q <= RST;
+                else if (reg_we && reg_waddr == 8'h20 + g)
+                    q <= reg_wdata & M;
+            end
+            assign sm_cfg[g*8 +: 8] = q;
         end
     endgenerate
 
     // which SM block, and which byte inside it, a write targets
-    wire w_is_cfg = (reg_waddr >= 8'h20) && (reg_waddr < 8'h20 + NSM*32);
-    wire [7:0] w_index  = reg_waddr - 8'h20;
     wire r_is_cfg = (reg_raddr >= 8'h20) && (reg_raddr < 8'h20 + NSM*32);
     wire [7:0] r_index  = reg_raddr - 8'h20;
 
-    integer i;
         always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ctrl_en       <= 4'd0;
@@ -86,8 +116,6 @@
             tx_clr        <= {NSM{1'b0}};
             rx_clr        <= {NSM{1'b0}};
             host_flag_clr <= 4'd0;
-            for (i = 0; i < NSM*32; i = i + 1)
-                cfg[i] <= ((i % 32) == 0) ? 8'd1 : ((i % 32) == 4) ? 8'd63 : 8'd0;
         end else begin
             // one-clock strobes: 0 unless a register write sets them this clock
             sm_restart    <= {NSM{1'b0}};
@@ -114,7 +142,7 @@
                         tx_clr <= reg_wdata[0 +: NSM];
                         rx_clr <= reg_wdata[4 +: NSM];
                     end
-                    default: if (w_is_cfg) cfg[w_index] <= reg_wdata;
+                    default: ;                                                 // config bytes: g_cfg above
                 endcase
             end
         end
@@ -129,7 +157,7 @@
             8'h03:   reg_rdata = {4'd0, flags};
             8'h04:   reg_rdata = irq_en;
             8'h05:   reg_rdata = pin_od_q;
-            default: reg_rdata = r_is_cfg ? cfg[r_index] : 8'd0;
+            default: reg_rdata = r_is_cfg ? sm_cfg[r_index*8 +: 8] : 8'd0;
         endcase
     end
 

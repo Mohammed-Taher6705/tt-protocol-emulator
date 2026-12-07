@@ -224,7 +224,7 @@ Confirmed November 24 from the verification plan; the RTL and the reference mode
 6. **Several SMs enabled by one CTRL write:** their clock dividers start in phase.
 7. **Restart through CTRL:** clears PC to the start address, X, Y, ISR, OSR, the delay counter and the shift counters, but not the FIFOs. FIFO\_CLR (0x06) flushes them.
 
-**Behaviour clarifications.** Found while writing the RTL and confirmed by Mohammed and Mai (8–25 on November 30, 26–29 on December 1, 30 on December 6). Most match the RP2040 PIO.
+**Behaviour clarifications.** Found while writing the RTL and confirmed by Mohammed and Mai (8–25 on November 30, 26–29 on December 1, 30 on December 6, 31 on December 7). Most match the RP2040 PIO.
 
 | # | Case | Behaviour |
 | --- | --- | --- |
@@ -251,6 +251,7 @@ Confirmed November 24 from the verification plan; the RTL and the reference mode
 | 28 | Which instructions the line-coding unit sees | Only 1-bit OUT PINS and IN PINS. In a stuff slot OUT PINS sends the stuff bit without shifting OSR or popping the TX FIFO; IN PINS drops the bit without shifting ISR |
 | 29 | Multi-byte config fields | Little-endian: the lowest offset holds bits 7:0 (CRC\_POLY 0x4599 = bytes 0x99, 0x45, 0, 0) |
 | 30 | External input pins (P0–P7 from uio\_in, P14–P18 from ui\_in\[7:3\]) | Pass through a 2-flop synchronizer: the SMs see a change 2 clocks (40 ns at 50 MHz) after it happens. P8–P13 read back the driven value with no extra delay |
+| 31 | Config bits with no hardware behind them | Read back as 0, as do the reserved bytes 19 and 28–31 (e.g. writing 0xFF to SET\_COUNT reads back 0x07) |
 
 ## Paper check (task 9)
 

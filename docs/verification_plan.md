@@ -132,7 +132,7 @@ Mohammed confirmed these rules on November 24; the reference model and the RTL b
 6. **Several SMs enabled by one CTRL write:** their clock dividers start in phase.
 7. **Restart through CTRL:** clears PC to the start address, X, Y, ISR, OSR, the delay counter and the shift counters, but not the FIFOs. A new FIFO\_CLR register (0x06) flushes them: bits \[3:0\] TX, bits \[7:4\] RX, self-clearing.
 
-**Behaviour clarifications 8–30** (ISA doc, 8–25 confirmed on November 30, 26–29 on December 1, 30 on December 6) each get one directed test. The reference model must follow them too.
+**Behaviour clarifications 8–31** (ISA doc, 8–25 confirmed on November 30, 26–29 on December 1, 30 on December 6, 31 on December 7) each get one directed test. The reference model must follow them too.
 
 | # | Directed test checks |
 | --- | --- |
@@ -159,5 +159,6 @@ Mohammed confirmed these rules on November 24; the reference model and the RTL b
 | 28 | Stuff-slot OUT keeps OSR, stuff-slot IN drops the bit, no strobe for 2-bit OUT (test/sm) |
 | 29 | CRC\_POLY written as 0x99, 0x45, 0, 0 over SPI gives CRC-15/CAN results (chip test) |
 | 30 | An input change on P0 and P18 is not visible in pins\_in after 1 clock and is visible after 2 (test/pins); monitors and the reference model add the same 2-clock input delay |
+| 31 | Write 0xFF to a whole SM block: each byte reads back its used-bit mask, reserved bytes read 0 (chip test test\_config\_unused\_bits\_read\_zero) |
 
 STATUS bits (\[0\] TX overflow, \[1\] RX underflow, \[2\] SM IRQ, \[3\] STUFF\_ERR) and the SM config byte layout are in the ISA doc's register map; the host-link tests check both.
