@@ -39,7 +39,7 @@
   "//": "LibreLane dev8 antenna repair moves cells after global routing without rerouting (DRT-0218).",
   "//": "Insert diodes heuristically instead (re-runs placement and global routing); DRT fixes leftovers.",
   "RUN_ANTENNA_REPAIR": 0,
-  "RUN_HEURISTIC_DIODE_INSERTION": 1,
+  "RUN_HEURISTIC_DIODE_INSERTION": 0,
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
   "//": "!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!",
