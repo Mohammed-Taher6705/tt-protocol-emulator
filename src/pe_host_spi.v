@@ -111,9 +111,16 @@
     assign rx_sm = addr[1:0];
     assign exec_sm = addr[1:0];
 
-    wire [15:0] rx_sel   = rx_rdata[rx_sm*16 +: 16];
-    wire rx_empt  = rx_empty[rx_sm];
-    wire tx_fullsel = tx_full[tx_sm];
+    // An SM number with no SM behind it (3 when NSM = 3) looks full for WRITE_TX
+    // (data dropped, TX overflow error) and empty for READ_RX (returns 0, RX
+    // underflow error). EXEC to it is ignored, since no SM matches the number.
+    wire [3:0] sm_exists = (4'd1 << NSM) - 4'd1;          // NSM = 4 -> 4'b1111
+    wire [3:0] tx_full_x  = ~sm_exists | tx_full;
+    wire [3:0] rx_empty_x = ~sm_exists | rx_empty;
+
+    wire [15:0] rx_sel   = rx_rdata[rx_sm*16 +: 16];      // only used when not empty
+    wire rx_empt  = rx_empty_x[rx_sm];
+    wire tx_fullsel = tx_full_x[tx_sm];
 
     wire is_read = (cmd == C_READ_REG) | (cmd == C_READ_PMEM) | (cmd == C_READ_RX);
 

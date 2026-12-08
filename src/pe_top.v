@@ -30,7 +30,7 @@ module tt_um_mohammed_taher6705_protoemu (
     input  wire       clk,
     input  wire       rst_n
 );
-    parameter NUM_SM = 4;
+    parameter NUM_SM = 3;
     localparam NPINS = 19;
 
     // ---------------------------------------------------------------- reset synchronizer

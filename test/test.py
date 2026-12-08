@@ -233,3 +233,19 @@ async def test_config_unused_bits_read_zero(dut):
     assert got[19] == 0x00 and got[28:32] == [0, 0, 0, 0]
     assert got[20] == 0xFF and got[0] == 0xFF
     assert (await host.read_regs(0x24, 1))[0] == 63, "SM0 WRAP_TOP reset value unchanged"
+
+
+@cocotb.test()
+async def test_missing_sm3_is_harmless(dut):
+    """With 3 SMs: CTRL bit 3 reads 0, WRITE_TX to SM3 is dropped with a TX overflow,
+    READ_RX from SM3 returns 0 with an RX underflow."""
+    await reset(dut)
+    host = Host(dut)
+    await host.write_regs(0x00, [0x0F])
+    assert (await host.read_regs(0x00, 1))[0] == 0x07, "only SM0-SM2 can be enabled"
+    await host.write_regs(0x00, [0x00])
+    await host.write_tx(3, [0x1234])
+    assert (await host.read_regs(0x01, 1))[0] & 0x01, "TX overflow for a missing SM"
+    r = await host.xfer([READ_RX, 3, 0, 0, 0])
+    assert r[3:5] == [0, 0]
+    assert (await host.read_regs(0x01, 1))[0] & 0x02, "RX underflow for a missing SM"
