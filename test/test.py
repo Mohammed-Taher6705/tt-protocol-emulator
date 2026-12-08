@@ -237,13 +237,14 @@ async def test_config_unused_bits_read_zero(dut):
 
 @cocotb.test()
 async def test_missing_sm3_is_harmless(dut):
-    """With 3 SMs: CTRL bit 3 reads 0, WRITE_TX to SM3 is dropped with a TX overflow,
+    """With 3 SMs: CTRL bit 3 cannot be set, WRITE_TX to SM3 is dropped with a TX overflow,
     READ_RX from SM3 returns 0 with an RX underflow."""
     await reset(dut)
     host = Host(dut)
-    await host.write_regs(0x00, [0x0F])
-    assert (await host.read_regs(0x00, 1))[0] == 0x07, "only SM0-SM2 can be enabled"
-    await host.write_regs(0x00, [0x00])
+    # Write only bit 3, so no real SM starts: program memory has no reset, and in
+    # gate-level simulation an SM running uninitialised words drives X everywhere.
+    await host.write_regs(0x00, [0x08])
+    assert (await host.read_regs(0x00, 1))[0] == 0x00, "CTRL bit 3 (no SM3) must read 0"
     await host.write_tx(3, [0x1234])
     assert (await host.read_regs(0x01, 1))[0] & 0x01, "TX overflow for a missing SM"
     r = await host.xfer([READ_RX, 3, 0, 0, 0])
