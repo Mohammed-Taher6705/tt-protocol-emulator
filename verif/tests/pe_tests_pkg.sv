@@ -12,6 +12,9 @@ package pe_tests_pkg;
     `include "t_host_cmds.svh"
     `include "t_load_program.svh"
     `include "t_load_examples.svh"
+    `include "t_mon_selftest.svh"
+    `include "t_mon_uart_tx.svh"
+    `include "t_mon_spi.svh"
 
     // +TEST=<name>  ->  test object (null if the name is unknown)
     function automatic pe_base_test create(string name, pe_env env);
@@ -19,6 +22,9 @@ package pe_tests_pkg;
             "t_host_cmds":     begin t_host_cmds     t = new(env); return t; end
             "t_load_program":  begin t_load_program  t = new(env); return t; end
             "t_load_examples": begin t_load_examples t = new(env); return t; end
+            "t_mon_selftest":  begin t_mon_selftest  t = new(env); return t; end
+            "t_mon_uart_tx":   begin t_mon_uart_tx   t = new(env); return t; end
+            "t_mon_spi":       begin t_mon_spi       t = new(env); return t; end
             default:           return null;
         endcase
     endfunction

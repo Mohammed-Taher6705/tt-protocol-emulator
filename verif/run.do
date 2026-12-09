@@ -3,14 +3,26 @@
 #   cd D:/compitation/tt-protocol-emulator/verif
 #   do run.do                      (default test)
 #   do run.do t_load_program       (one test by name)
+#   do run.do all                  (every test in ALL_TESTS, then a summary)
 #
 # Without the GUI, from PowerShell in verif\:
 #   C:\questasim64_2021.1\win64\vsim.exe -c -do "do run.do t_load_program; quit -f"
+#   C:\questasim64_2021.1\win64\vsim.exe -c -do "do run.do all; quit -f"
 # ------------------------------------------------------------ settings
 set LIB  pe_lib                 ;# compiled library, rebuilt on every run
 set TOP  tb_top
 set TEST t_host_cmds
 if {$argc > 0} { set TEST $1 }     ;# do run.do <test_name>
+
+# Every test, for 'do run.do all'. Add each new test here.
+set ALL_TESTS {
+    t_host_cmds
+    t_load_program
+    t_load_examples
+    t_mon_selftest
+    t_mon_uart_tx
+    t_mon_spi
+}
 
 # Design files (read only, from the repo)
 set RTL {
@@ -55,13 +67,47 @@ vlog -work $LIB -lint {*}$RTL
 vlog -work $LIB -sv -lint +incdir+tb +incdir+tests {*}$TB
 
 # ------------------------------------------------------------ simulate
-# Simulate the test named by TEST (default t_host_cmds).
-if {[lsearch -glob $TB *$TOP.sv] >= 0} {
+if {[lsearch -glob $TB *$TOP.sv] < 0} {
+    echo "Compile only: add tb/$TOP.sv to TB to simulate."
+} elseif {$TEST ne "all"} {
+    # One test (default t_host_cmds), with waves in the GUI.
     vsim -lib $LIB -voptargs=+acc -onfinish stop $TOP +TEST=$TEST
     if {![batch_mode]} {
         add wave -r /$TOP/*
     }
     run -all
 } else {
-    echo "Compile only: add tb/$TOP.sv to TB to simulate."
+    # Every test; each transcript goes to logs/<test>.log, then a summary.
+    file mkdir logs
+    set results {}
+    foreach t $ALL_TESTS {
+        set log logs/$t.log
+        transcript file $log
+        vsim -lib $LIB -onfinish stop $TOP +TEST=$t
+        run -all
+        quit -sim
+        transcript file transcript          ;# close logs/<test>.log so it can be read
+
+        set fh [open $log r]
+        set txt [read $fh]
+        close $fh
+        if {[string match "*TEST PASSED*" $txt]} {
+            set v PASS
+        } elseif {[string match "*TEST FAILED*" $txt]} {
+            set v FAIL
+        } else {
+            set v "NO VERDICT (check the log)"
+        }
+        lappend results [list $t $v]
+    }
+
+    set n_pass 0
+    echo ""
+    echo "======================== regression ========================"
+    foreach r $results {
+        echo [format "  %-20s %s" [lindex $r 0] [lindex $r 1]]
+        if {[lindex $r 1] eq "PASS"} { incr n_pass }
+    }
+    echo [format "  %d of %d passed   (logs in verif/logs)" $n_pass [llength $results]]
+    echo "============================================================"
 }

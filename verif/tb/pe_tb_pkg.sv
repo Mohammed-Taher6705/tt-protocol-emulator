@@ -10,6 +10,12 @@ package pe_tb_pkg;
     `include "pe_image.svh"
     `include "pe_sm_cfg.svh"
     `include "pe_host_driver.svh"
+    `include "pe_mon_items.svh"
+    `include "pe_mon_base.svh"
+    `include "pe_uart_mon.svh"
+    `include "pe_spi_mon.svh"
+    `include "pe_i2c_mon.svh"
+    `include "pe_pin_drv.svh"
     `include "pe_env.svh"
     `include "pe_base_test.svh"
 endpackage
