@@ -131,7 +131,7 @@
             if (reg_we) begin
                 case (reg_waddr)
                     8'h00: begin
-                        ctrl_en    <= reg_wdata[3:0];
+                        ctrl_en    <= reg_wdata[3:0] & ((4'd1 << NSM) - 4'd1);   // no bit for a missing SM
                         sm_restart <= reg_wdata[4 +: NSM];
                     end
                     8'h01: status_sticky <= status_sticky & ~reg_wdata[2:0];   // write 1 to clear
