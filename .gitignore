@@ -28,3 +28,5 @@ verif/*.wlf
 verif/*.mpf
 verif/*.mti
 verif/pasm_out/
+verif/logs/
+transcript
