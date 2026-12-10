@@ -26,6 +26,11 @@ class pe_sm_cfg;
     bit        autopush = 0;
     bit [4:0]  pull_thresh   = 0;      // 0 means 16 (rule 4)
     bit [4:0]  push_thresh   = 0;
+    // line-coding unit (bytes 17-27): reset values, so off until a test sets them
+    bit [7:0]  stuff_len     = 0;      // 0 = no stuffing; CAN 5, USB 6
+    bit [7:0]  crc_len       = 0;      // 0 or > 32 means 32 (rule 26)
+    bit [31:0] crc_poly      = 0;      // without the x^len term; CAN 0x4599
+    bit [31:0] crc_init      = 0;
 
     // Start, wrap and side-set width come from the assembler.
     function void apply_program(pe_prog_info p);
@@ -35,15 +40,23 @@ class pe_sm_cfg;
         sideset_count = p.side_set;
     endfunction
 
-    // Bytes 0-16 in register order. Bytes 17-31 (line-coding unit: STUFF_LEN,
-    // CRC) are not written yet; they come with that unit (F20, F21).
+    // Bytes 0-27 in register order (byte 19 reserved, written 0). Multi-byte
+    // fields are little-endian (rule 29). Built with push_back so every
+    // simulator gets exactly 28 bytes.
     function bytes_q to_bytes();
-        return '{clkdiv_int[7:0], clkdiv_int[15:8], clkdiv_frac,
-                 8'(wrap_bot), 8'(wrap_top), 8'(start),
-                 8'(set_base), 8'(set_count), 8'(out_base), 8'(out_count),
-                 8'(in_base), 8'(jmp_pin), 8'(sideset_base), 8'(sideset_count),
-                 {4'b0, autopush, autopull, in_msb, out_msb},
-                 8'(pull_thresh), 8'(push_thresh)};
+        bytes_q b;
+        b.push_back(clkdiv_int[7:0]);  b.push_back(clkdiv_int[15:8]);  b.push_back(clkdiv_frac);
+        b.push_back(8'(wrap_bot));     b.push_back(8'(wrap_top));      b.push_back(8'(start));
+        b.push_back(8'(set_base));     b.push_back(8'(set_count));
+        b.push_back(8'(out_base));     b.push_back(8'(out_count));
+        b.push_back(8'(in_base));      b.push_back(8'(jmp_pin));
+        b.push_back(8'(sideset_base)); b.push_back(8'(sideset_count));
+        b.push_back({4'b0, autopush, autopull, in_msb, out_msb});
+        b.push_back(8'(pull_thresh));  b.push_back(8'(push_thresh));
+        b.push_back(stuff_len);        b.push_back(crc_len);           b.push_back(8'h00);
+        for (int i = 0; i < 4; i++) b.push_back(crc_poly[8*i +: 8]);
+        for (int i = 0; i < 4; i++) b.push_back(crc_init[8*i +: 8]);
+        return b;
     endfunction
 
     function string convert2string();

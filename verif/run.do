@@ -22,6 +22,9 @@ set ALL_TESTS {
     t_mon_selftest
     t_mon_uart_tx
     t_mon_spi
+    t_lc_tx
+    t_lc_rx
+    t_can_tx
 }
 
 # Design files (read only, from the repo)
@@ -39,6 +42,7 @@ set RTL {
 # Testbench files, in compile order. Add each new file here as we write it.
 set TB {
     tb/pe_if.sv
+    tb/pe_probe_if.sv
     tb/pe_tb_pkg.sv
     tests/pe_tests_pkg.sv
     tb/tb_top.sv
@@ -51,10 +55,11 @@ vmap work $LIB
 
 # ------------------------------------------------------------ assemble
 # Tests load the assembler's output, so the assembler is tested on every
-# run (Verification Plan). Every example goes to pasm_out/<name>/.
+# run (Verification Plan). Every example, and every verification-only
+# program in progs/, goes to pasm_out/<name>/.
 set PASM_OUT pasm_out
 file delete -force $PASM_OUT
-foreach src [glob ../tools/pasm/examples/*.pasm] {
+foreach src [concat [glob ../tools/pasm/examples/*.pasm] [glob progs/*.pasm]] {
     set name [file rootname [file tail $src]]
     file mkdir $PASM_OUT/$name
     exec python ../tools/pasm/pasm.py $src \

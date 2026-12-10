@@ -18,6 +18,8 @@ module tb_top;
     import pe_tb_pkg::*;
     import pe_tests_pkg::*;
 
+    parameter int NUM_SM = 3;             // must match the chip (pe_top.v); passed to it below
+
     string test_name = "t_host_cmds";
     // ------------------------------------------------------------ clock
     logic clk = 1'b0;
@@ -35,7 +37,7 @@ module tb_top;
     // ------------------------------------------------------------ interface and chip
     pe_if pif (.clk(clk));
 
-    tt_um_mohammed_taher6705_protoemu dut (
+    tt_um_mohammed_taher6705_protoemu #(.NUM_SM(NUM_SM)) dut (
         .ui_in  (pif.ui_in),
         .uo_out (pif.uo_out),
         .uio_in (pif.uio_in),
@@ -45,6 +47,28 @@ module tb_top;
         .clk    (clk),
         .rst_n  (pif.rst_n)
     );
+
+    // ------------------------------------------------------------ probes for the scoreboard
+    // SM state inside the chip; RTL only (compile with +define+GL for gate level)
+    pe_probe_if probe (.clk(clk));
+`ifndef GL
+    assign probe.valid = 1'b1;
+    for (genvar n = 0; n < NUM_SM; n++) begin : g_probe
+        assign probe.pc[n]        = dut.g_sm[n].u_sm.pc;
+        assign probe.x[n]         = dut.g_sm[n].u_sm.x;
+        assign probe.y[n]         = dut.g_sm[n].u_sm.y;
+        assign probe.osr[n]       = dut.g_sm[n].u_sm.osr;
+        assign probe.osr_cnt[n]   = dut.g_sm[n].u_sm.osr_cnt;
+        assign probe.isr[n]       = dut.g_sm[n].u_sm.isr;
+        assign probe.isr_cnt[n]   = dut.g_sm[n].u_sm.isr_cnt;
+        assign probe.delay_cnt[n] = dut.g_sm[n].u_sm.delay_cnt;
+        assign probe.crc[n]       = dut.g_sm[n].u_lc.crc;
+        assign probe.tx_lvl[n]    = dut.g_sm[n].u_tx.count;
+        assign probe.rx_lvl[n]    = dut.g_sm[n].u_rx.count;
+    end
+`else
+    assign probe.valid = 1'b0;
+`endif
 
     // ------------------------------------------------------------ inputs defined from time 0
     initial begin
@@ -60,7 +84,9 @@ module tb_top;
         pe_base_test test;
 
         void'($value$plusargs("TEST=%s", test_name));
-        env  = new(pif);
+        env  = new(pif, NUM_SM);
+        env.sb.pvif = probe;
+        env.sb.start();                     // here, outside the test's processes
         test = create(test_name, env);
         if (test == null) $fatal(1, "unknown test '%s'", test_name);
         void'($value$plusargs("TIMEOUT_US=%d", test.timeout_us));

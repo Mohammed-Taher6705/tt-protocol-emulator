@@ -56,6 +56,7 @@ interface pe_if (input logic clk);
         default input #1step;
         input rst_n, host_cs_n, host_sck, host_mosi, host_miso, host_irq;
         input uo_out, uio_out, uio_oe, pins;
+        input ui_in, uio_in;                // what the chip's input flops see (scoreboard)
     endclocking
 
     // Every testbench-driven input to idle: host link CS_N high, SCK low (mode 0).
