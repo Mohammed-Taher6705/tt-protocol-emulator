@@ -2,6 +2,7 @@
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, FallingEdge, ReadOnly
+from cocotb.utils import get_sim_time
 
 # ------------------------------------------------------------------ encoder (ISA v1.0)
 def _enc(op, delay=0, operand=0, ext=0):
@@ -689,3 +690,34 @@ async def test_lc_bit_strobe(dut):
         if int(dut.lc_bit_valid.value):
             seen.append(int(dut.lc_bit.value))
     assert seen == [1, 0, 1], f"bits seen {seen}"   # OSR 0b101 LSB first, then IN reads pin = 1
+
+
+# ------------------------------------------------------------------ feature-freeze gaps
+@cocotb.test()
+async def test_sideset_two_bits(dut):
+    """Rule 18: with 2 side-set bits, instr[11] drives the base pin (P4) and instr[12]
+    the next one (P5); the 3 delay bits below them still work."""
+    program = [MOV(D_Y, SRC_Y, delay=ds(2, 0b01, 2)),   # P4=1 P5=0 for 3 ticks
+               MOV(D_Y, SRC_Y, delay=ds(0, 0b10, 2)),   # P4=0 P5=1 for 1 tick
+               JMP(ALWAYS, 2, delay=ds(0, 0b11, 2))]    # P4=1 P5=1
+    assert (program[0] >> 11) & 1 == 1, "encoder: side-set bit 0 must sit in instr[11]"
+    await setup(dut, program, cfg_sideset_base=4, cfg_sideset_count=2)
+    seq = []
+    for _ in range(6):
+        await RisingEdge(dut.clk)
+        await ReadOnly()
+        p = int(dut.pin_latch.value)
+        seq.append(((p >> 4) & 1, (p >> 5) & 1))
+    assert seq == [(1, 0)] * 3 + [(0, 1)] + [(1, 1)] * 2, f"(P4, P5) sequence {seq}"
+
+
+@cocotb.test()
+async def test_clkdiv_zero_is_65536(dut):
+    """Rule 24: CLKDIV_INT = 0 means 65536 clocks per tick."""
+    await setup(dut, [NOP] * 4, cfg_wrap_top=3, cfg_wrap_bot=0, cfg_clkdiv_int=0)
+    times = []
+    for _ in range(3):                      # wait on the PC itself: no Python per clock
+        await dut.pc.value_change
+        times.append(get_sim_time("ns"))
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    assert gaps == [65536 * 10] * 2, f"tick gaps {gaps} ns, expected 655360 ns"

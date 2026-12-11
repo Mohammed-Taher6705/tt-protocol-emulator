@@ -28,9 +28,36 @@ class Host:
     def __init__(self, dut):
         self.dut = dut
         self.ui = 0b001                       # CS_N high, SCK low
+        self.pins = 0                         # ui_in[7:3] = P14..P18, driven by tests
 
     def _drive(self):
-        self.dut.ui_in.value = self.ui
+        self.dut.ui_in.value = self.ui | (self.pins << 3)
+
+    def set_pin(self, p, v):
+        """Drive input pin P14..P18 (ui_in[p-11])."""
+        bit = 1 << (p - 14)
+        self.pins = (self.pins | bit) if v else (self.pins & ~bit)
+        self._drive()
+
+    async def xfer_bits(self, bits):
+        """Send raw MOSI bits, then raise CS_N: a transaction cut off mid-way."""
+        dut = self.dut
+        self.ui &= ~0b001
+        self._drive()
+        await ClockCycles(dut.clk, SCK_HALF)
+        for b in bits:
+            self.ui = (self.ui & ~0b100) | (b << 2)
+            self._drive()
+            await ClockCycles(dut.clk, SCK_HALF)
+            self.ui |= 0b010
+            self._drive()
+            await ClockCycles(dut.clk, SCK_HALF)
+            self.ui &= ~0b010
+            self._drive()
+        await ClockCycles(dut.clk, SCK_HALF)
+        self.ui |= 0b001
+        self._drive()
+        await ClockCycles(dut.clk, SCK_HALF)
 
     async def xfer(self, data):
         dut = self.dut
@@ -82,6 +109,10 @@ class Host:
 
     async def exec(self, sm, instr):
         await self.xfer([EXEC, sm, (instr >> 8) & 0xFF, instr & 0xFF])
+
+    async def read_rx(self, sm, n=1):
+        r = (await self.xfer([READ_RX, sm, 0] + [0] * (2 * n)))[3:]
+        return [(r[2*i] << 8) | r[2*i+1] for i in range(n)]
 
 
 async def reset(dut):
@@ -250,3 +281,225 @@ async def test_missing_sm3_is_harmless(dut):
     r = await host.xfer([READ_RX, 3, 0, 0, 0])
     assert r[3:5] == [0, 0]
     assert (await host.read_regs(0x01, 1))[0] & 0x02, "RX underflow for a missing SM"
+
+
+# ---------------------------------------------------------------- feature-freeze gaps
+# Encoder (ISA v1.0) for the tests below: 17-bit word = ext | op | delay/side-set | operand
+def enc(op, operand, delay=0, ext=0):
+    return (ext << 16) | (op << 13) | ((delay & 0x1F) << 8) | (operand & 0xFF)
+
+def JMP(cond, addr, delay=0):   return enc(0b000, (cond << 5) | (addr & 0x1F), delay, (addr >> 5) & 1)
+def WAIT(pol, src, idx):        return enc(0b001, (pol << 7) | (src << 5) | idx)
+def IN(src, n):                 return enc(0b010, (src << 5) | (n & 0x1F))
+def PUSH(block=1):              return enc(0b100, block << 5)
+def FLAG(mode, idx, irq=0):     return enc(0b110, (mode << 6) | (irq << 5) | idx)
+def SET(dst, data, delay=0):    return enc(0b111, (dst << 5) | data, delay)
+
+J_ALWAYS, J_XDEC, J_PIN = 0, 2, 5
+I_PINS, I_NULL = 0, 3
+S_PINS, S_X, S_PINDIRS = 0, 1, 4
+F_SET = 0
+CTRL, STATUS, FIFO_STAT, FLAGS, IRQ_EN, PIN_OD, FIFO_CLR = range(7)
+
+
+def irq(dut):
+    return (int(dut.uo_out.value) >> 6) & 1
+
+
+async def park_sms(host):
+    """Word 0 = 'jmp 0'. Program memory has no reset; in gate-level simulation a host
+    EXEC on an SM whose PC points at an unwritten word would see X."""
+    await host.write_pmem(0, [JMP(J_ALWAYS, 0)])
+
+
+@cocotb.test()
+async def test_host_irq_and_irq_en(dut):
+    """F16: HOST_IRQ (uo_out[6]) = enabled flags | enabled RX-not-empty | STATUS[2]."""
+    await reset(dut)
+    host = Host(dut)
+    await park_sms(host)
+    assert irq(dut) == 0, "HOST_IRQ low after reset"
+
+    # a flag with IRQ_EN off does nothing; turning IRQ_EN on raises the pin
+    await host.exec(1, FLAG(F_SET, 1))                 # rule 23: runs on a disabled SM
+    assert (await host.read_regs(FLAGS, 1))[0] == 0x02
+    assert irq(dut) == 0, "flag 1 not enabled yet"
+    await host.write_regs(IRQ_EN, [0x02])
+    assert irq(dut) == 1, "flag 1 enabled -> HOST_IRQ"
+    await host.write_regs(FLAGS, [0x02])               # write 1 to clear
+    assert irq(dut) == 0, "flag cleared -> HOST_IRQ low"
+
+    # FLAG with the host bit sets STATUS[2], which raises HOST_IRQ whatever IRQ_EN says
+    await host.write_regs(IRQ_EN, [0x00])
+    await host.exec(2, FLAG(F_SET, 2, irq=1))
+    assert (await host.read_regs(STATUS, 1))[0] & 0x04, "STATUS[2] SM IRQ"
+    assert irq(dut) == 1, "STATUS[2] always raises HOST_IRQ"
+    await host.write_regs(STATUS, [0x04])
+    await host.write_regs(FLAGS, [0x04])
+    assert irq(dut) == 0
+
+    # RX not empty on SM0, enabled by IRQ_EN[4]
+    await host.exec(0, PUSH(block=0))                  # pushes ISR (0) into RX FIFO 0
+    assert irq(dut) == 0, "RX-not-empty not enabled yet"
+    await host.write_regs(IRQ_EN, [0x10])
+    assert irq(dut) == 1, "RX not empty -> HOST_IRQ"
+    assert await host.read_rx(0) == [0]
+    assert irq(dut) == 0, "RX FIFO read empty -> HOST_IRQ low"
+
+
+@cocotb.test()
+async def test_fifo_clr_and_restart(dut):
+    """Rule 7 / F19: CTRL restart sends the PC back to START and keeps the FIFOs;
+    FIFO_CLR flushes them and reads 0."""
+    await reset(dut)
+    host = Host(dut)
+    # word 0 'set pins 1', word 1 'jmp 1' (park); SET pin = P12 = uo_out[4]
+    await host.write_pmem(0, [SET(S_PINS, 1), JMP(J_ALWAYS, 1)])
+    await host.write_regs(0x20, [1, 0, 0, 0, 1, 0, 12, 1])     # CLKDIV 1, wrap 0..1, SET P12 x1
+    p12 = lambda: (int(dut.uo_out.value) >> 4) & 1
+
+    await host.write_regs(CTRL, [0x01])
+    assert p12() == 1, "SM0 ran 'set pins 1'"
+    await host.exec(0, SET(S_PINS, 0))
+    assert p12() == 0, "host EXEC drove P12 low; SM0 parked at word 1"
+
+    await host.write_tx(0, [1, 2, 3, 4])               # TX FIFO 0 full
+    await host.exec(0, PUSH(block=0))                  # RX FIFO 0 not empty
+    assert (await host.read_regs(FIFO_STAT, 1))[0] == 0x11
+
+    await host.write_regs(CTRL, [0x11])                # restart + enable SM0 (rule 8)
+    assert p12() == 1, "restart: PC back to START, 'set pins 1' ran again"
+    assert (await host.read_regs(CTRL, 1))[0] == 0x01, "restart bit self-clears"
+    assert (await host.read_regs(FIFO_STAT, 1))[0] == 0x11, "restart keeps the FIFOs"
+
+    await host.write_regs(FIFO_CLR, [0x01])            # flush TX 0 only
+    assert (await host.read_regs(FIFO_STAT, 1))[0] == 0x10
+    await host.write_regs(FIFO_CLR, [0x10])            # flush RX 0
+    assert (await host.read_regs(FIFO_STAT, 1))[0] == 0x00
+    assert (await host.read_regs(FIFO_CLR, 1))[0] == 0x00, "FIFO_CLR reads 0"
+    await host.read_rx(0)
+    assert (await host.read_regs(STATUS, 1))[0] & 0x02, "flushed RX FIFO is empty: underflow"
+
+
+@cocotb.test()
+async def test_open_drain_pins(dut):
+    """F17: with PIN_OD set, writing 0 drives low and writing 1 releases (OE off),
+    whatever the direction; the SM reads the pad through the synchronizer."""
+    await reset(dut)
+    host = Host(dut)
+    await park_sms(host)
+    await host.write_regs(0x20, [1, 0, 0, 0, 0, 0, 6, 2, 0, 0, 6])  # SET P6,P7; IN_BASE P6
+    uio = lambda: ((int(dut.uio_out.value) >> 6) & 3, (int(dut.uio_oe.value) >> 6) & 3)
+
+    # push-pull: value and OE follow pins / pindirs
+    await host.exec(0, SET(S_PINDIRS, 3))
+    await host.exec(0, SET(S_PINS, 3))
+    assert uio() == (3, 3), f"push-pull high {uio()}"
+    await host.exec(0, SET(S_PINS, 0))
+    assert uio() == (0, 3), f"push-pull low {uio()}"
+
+    # open-drain on P6 and P7
+    await host.write_regs(PIN_OD, [0xC0])
+    assert (await host.read_regs(PIN_OD, 1))[0] == 0xC0
+    assert uio() == (0, 3), f"OD, value 0: drive low {uio()}"
+    await host.exec(0, SET(S_PINS, 3))
+    assert uio() == (0, 0), f"OD, value 1: released {uio()}"
+    await host.exec(0, SET(S_PINDIRS, 0))
+    await host.exec(0, SET(S_PINS, 0))
+    assert uio() == (0, 3), f"OD ignores direction: value 0 still drives low {uio()}"
+
+    # read the pads back: P6 high, P7 low (a target holding SDA low)
+    dut.uio_in.value = 0x40
+    await ClockCycles(dut.clk, 4)
+    await host.exec(0, IN(I_PINS, 2))                  # ISR shifts right: P6 -> bit 14, P7 -> bit 15
+    await host.exec(0, PUSH(block=0))
+    assert await host.read_rx(0) == [0x4000]
+
+
+@cocotb.test()
+async def test_cs_abort_mid_transaction(dut):
+    """F2: raising CS_N mid-transaction drops the unfinished byte or item;
+    the next transaction works normally."""
+    await reset(dut)
+    host = Host(dut)
+    await host.write_pmem(0, [0x1ABCD])
+    await host.write_regs(IRQ_EN, [0x00])
+
+    # WRITE_REG IRQ_EN, then only 4 bits of 0xFF
+    bits = lambda b: [(b >> i) & 1 for i in range(7, -1, -1)]
+    await host.xfer_bits(bits(WRITE_REG) + bits(IRQ_EN) + [1, 1, 1, 1])
+    assert (await host.read_regs(IRQ_EN, 1))[0] == 0x00, "half a byte must not write"
+
+    # WRITE_PMEM word 0: 2 of the 3 bytes
+    await host.xfer([WRITE_PMEM, 0, 0x00, 0x11])
+    assert await host.read_pmem(0, 1) == [0x1ABCD], "half a word must not write"
+
+    # WRITE_TX: 3 entries, then 1 byte of a 4th, then a full 4th -> exactly full, no overflow
+    await host.write_tx(0, [1, 2, 3])
+    await host.xfer([WRITE_TX, 0, 0x55])
+    await host.write_tx(0, [4])
+    assert (await host.read_regs(FIFO_STAT, 1))[0] & 0x01, "TX FIFO 0 full after 4 entries"
+    assert (await host.read_regs(STATUS, 1))[0] & 0x01 == 0, "half an entry was not pushed"
+
+    # CS raised in the middle of the command byte
+    await host.xfer_bits([0, 0, 0])
+    await host.write_regs(IRQ_EN, [0x5A])
+    assert (await host.read_regs(IRQ_EN, 1))[0] == 0x5A
+
+
+# UART RX 8N1 from the ISA doc: IN_BASE = JMP_PIN = P14 (ui_in[3]), ISR shifts right
+UART_RX = [WAIT(0, 0, 14),                 # 0 start:    wait 0 pin 14
+           SET(S_X, 7, delay=10),          # 1           set x, 7 [10]
+           IN(I_PINS, 1),                  # 2 bitloop:  in pins, 1
+           JMP(J_XDEC, 2, delay=6),        # 3           jmp x-- bitloop [6]
+           JMP(J_PIN, 8),                  # 4           jmp pin good_stop
+           FLAG(F_SET, 0, irq=1),          # 5           flag set 0, host (framing error)
+           WAIT(1, 0, 14),                 # 6           wait 1 pin 14
+           JMP(J_ALWAYS, 0),               # 7           jmp start
+           IN(I_NULL, 8),                  # 8 good_stop: in null, 8
+           PUSH()]                         # 9           push block
+
+
+async def uart_send(dut, host, byte, stop=1, pin=14):
+    """Drive one 8N1 frame on P14, BIT_CLOCKS clocks per bit."""
+    for b in [0] + [(byte >> i) & 1 for i in range(8)] + [stop]:
+        host.set_pin(pin, b)
+        await ClockCycles(dut.clk, BIT_CLOCKS)
+    host.set_pin(pin, 1)
+
+
+@cocotb.test()
+async def test_uart_rx_end_to_end(dut):
+    """F22: the ISA's UART RX program receives bytes on P14; a bad stop bit sets
+    flag 0 and raises HOST_IRQ."""
+    await reset(dut)
+    host = Host(dut)
+    host.set_pin(14, 1)                                # line idles high
+    await host.write_pmem(0, UART_RX)
+    # CLKDIV 4, WRAP 0..9, IN_BASE P14, JMP_PIN P14, SHIFTCTRL 0 (IN shifts right, no autopush)
+    await host.write_regs(0x20, [CLKDIV, 0, 0, 0, 9, 0, 0, 0, 0, 0, 14, 14, 0, 0, 0])
+    await host.write_regs(IRQ_EN, [0x10])              # RX not empty on SM0
+    await host.write_regs(CTRL, [0x01])
+    await ClockCycles(dut.clk, 20)
+
+    for byte in (0x5A, 0xC3):
+        await uart_send(dut, host, byte)
+        await ClockCycles(dut.clk, BIT_CLOCKS)
+    assert irq(dut) == 1, "RX data -> HOST_IRQ"
+    assert await host.read_rx(0, 2) == [0x005A, 0x00C3]
+    assert irq(dut) == 0
+    assert (await host.read_regs(FLAGS, 1))[0] == 0, "no framing error"
+
+    await uart_send(dut, host, 0x81, stop=0)           # stop bit 0: framing error
+    await ClockCycles(dut.clk, 2 * BIT_CLOCKS)
+    assert (await host.read_regs(FLAGS, 1))[0] == 0x01, "flag 0 = framing error"
+    assert (await host.read_regs(STATUS, 1))[0] & 0x04, "STATUS[2] SM IRQ"
+    assert irq(dut) == 1
+    assert (await host.read_regs(FIFO_STAT, 1))[0] & 0x10 == 0, "bad frame not pushed"
+
+    # recovers: clear the error, the next good byte arrives
+    await host.write_regs(STATUS, [0x04])
+    await host.write_regs(FLAGS, [0x01])
+    await uart_send(dut, host, 0x3C)
+    await ClockCycles(dut.clk, BIT_CLOCKS)
+    assert await host.read_rx(0) == [0x003C]
