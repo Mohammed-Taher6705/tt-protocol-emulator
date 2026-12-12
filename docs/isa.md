@@ -1,6 +1,6 @@
 # Protocol Emulator ISA v1.0
 
-The proposal is a PIO-style engine: 4 state machines (NUM\_SM parameter, final count after the December 6 synthesis run), each running 17-bit instructions from a 64-word program memory with a per-instruction delay field, fed by host FIFOs and clocked through a fractional divider. It adds three things RP2040 PIO lacks: a wait with timeout, a hardware open-drain pin mode for I2C, and a line-coding unit that does bit stuffing and CRC in hardware for CAN, USB and Ethernet. Frozen on November 24, signed off by Mohammed and Mai; changes after this need both to agree.
+The proposal is a PIO-style engine: 3 state machines (NUM\_SM parameter; 4 did not fit routing within the 6-hour CI limit, see Design decisions), each running 17-bit instructions from a 64-word program memory with a per-instruction delay field, fed by host FIFOs and clocked through a fractional divider. It adds three things RP2040 PIO lacks: a wait with timeout, a hardware open-drain pin mode for I2C, and a line-coding unit that does bit stuffing and CRC in hardware for CAN, USB and Ethernet. Frozen on November 24, signed off by Mohammed and Mai; changes after this need both to agree.
 
 ## Block diagram
 
@@ -10,7 +10,7 @@ The host link writes program memory and the register file; each SM fetches its o
 
 ## Machine model
 
-Four identical state machines (SM0 to SM3, set by NUM\_SM) share one program memory and the 24 pins. A full-duplex UART alone takes two SMs (TX and RX), as does a CAN node, so four lets the demo run UART beside CAN, or UART beside SPI and I2C. Each SM owns the state below; the host (the demo board's RP2350) loads programs and moves data through the FIFOs.
+Three identical state machines (SM0 to SM2, set by NUM\_SM) share one program memory and the 24 pins. A full-duplex UART alone takes two SMs (TX and RX), so three lets the demo run a full UART beside one more protocol, or three one-SM protocols at once; any protocol can be loaded at any time. Each SM owns the state below; the host (the demo board's RP2350) loads programs and moves data through the FIFOs.
 
 | Element | Width | Purpose |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ A write to a full TX FIFO or a read from an empty RX FIFO is dropped and sets an
 | 0x06 | FIFO\_CLR | \[3:0\] flush TX FIFO, \[7:4\] flush RX FIFO, per SM (self-clearing) |
 | 0x20 + 0x20 x n | SMn block | CLKDIV (int and frac), PINCTRL (bases and counts), JMP\_PIN, EXECCTRL (wrap top and bottom, start address), SHIFTCTRL (directions, autopull and autopush thresholds), LC (stuff length, CRC poly, length and init) |
 
-Each SM block is 32 bytes (SM0 at 0x20 to SM3 at 0x80). Byte layout, confirmed November 30 (offset from the block start):
+Each SM block is 32 bytes (SM0 at 0x20, SM1 at 0x40, SM2 at 0x60; 0x80–0x9F is reserved and reads 0). Byte layout, confirmed November 30 (offset from the block start):
 
 | Offset | Field | Bits used |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ Each SM block is 32 bytes (SM0 at 0x20 to SM3 at 0x80). Byte layout, confirmed N
 
 ## Pin assignment
 
-Five pins are hard-wired to the host link; the other 19 form a protocol pin space P0 to P18 that any SM can map through its PINCTRL registers. The demo mapping below follows the Tiny Tapeout Pmod conventions, so standard SPI, I2C and UART Pmods plug straight in, and all five protocols can run at once without sharing a pin.
+Five pins are hard-wired to the host link; the other 19 form a protocol pin space P0 to P18 that any SM can map through its PINCTRL registers. The demo mapping below follows the Tiny Tapeout Pmod conventions, so standard SPI, I2C and UART Pmods plug straight in, and each of the five protocols has its own pins, so switching protocols needs only a reload, never rewiring.
 
 **Rule behind the layout.** On the demo board the RP2350 drives every ui\_in pin while it controls the design, so signals coming from an external device (JTAG TDO, CAN RX, SPI MISO, I2C) must enter through uio on the bidirectional Pmod. ui\_in is reserved for signals that come from the RP2350 itself: the host link and the USB serial UART.
 
@@ -252,6 +252,7 @@ Confirmed November 24 from the verification plan; the RTL and the reference mode
 | 29 | Multi-byte config fields | Little-endian: the lowest offset holds bits 7:0 (CRC\_POLY 0x4599 = bytes 0x99, 0x45, 0, 0) |
 | 30 | External input pins (P0–P7 from uio\_in, P14–P18 from ui\_in\[7:3\]) | Pass through a 2-flop synchronizer: the SMs see a change 2 clocks (40 ns at 50 MHz) after it happens. P8–P13 read back the driven value with no extra delay |
 | 31 | Config bits with no hardware behind them | Read back as 0, as do the reserved bytes 19 and 28–31 (e.g. writing 0xFF to SET\_COUNT reads back 0x07) |
+| 32 | PC after reset | 0 for every SM; START takes effect only on a CTRL restart. A program that does not begin at word 0 needs restart + enable in one write (e.g. CTRL 0x11 for SM0) |
 
 ## Paper check (task 9)
 
@@ -375,7 +376,7 @@ All six were settled by the November 24 architecture freeze.
 
 1. **Program memory size.** Resolved November 23: 64 words x 17 bits in flip-flops, about 2K to 3K cells or under 10% of the budget, with the address width set by the PMEM\_AW parameter. If the December 6 area run shows room for 256 words or more, switch to an IHP SRAM macro; the rules say SRAM can be more area-efficient for instruction memory.
 2. **Datapath width.** Resolved: 16 bits. Long JTAG chains and CAN frames move through the FIFOs in 16-bit pieces with autopull and autopush; 32 bits would cost about 1K to 1.5K extra cells per SM.
-3. **Number of SMs.** Resolved: target 4, set by the NUM\_SM parameter. Develop with 2; fix the final count from the December 6 synthesis run, keeping total use under about 70% of the cell budget.
+3. **Number of SMs.** Resolved: 3 (NUM\_SM parameter). 4 SMs met area (52%) but routing congestion pushed GitHub's hardening past its 6-hour limit; 3 SMs (−21% cells) hardens in about 3 hours and passes precheck (December 8). The RTL still builds with 4 for a local run. SM number 3 in host commands is safe: WRITE\_TX reports TX overflow, READ\_RX returns 0 with RX underflow, EXEC is ignored, and bit 3 of CTRL, FIFO\_CLR and FIFO\_STAT reads 0.
 4. **Line-coding helpers.** Resolved: add bit stuffing and a configurable CRC per SM (see Machine model), needed for CAN. NRZI and Manchester are left out for now and can be added later if USB or Ethernet is attempted.
 5. **Novelty.** Resolved: the design is close to RP2040 PIO, and judging rewards unique capabilities, so the write-up says so openly and leads with what is new: WAIT timeout, hardware open-drain pins and the line-coding unit.
 6. **SPI mode 3** and the side-set-during-stall rule were confirmed in task 9; see Paper check.

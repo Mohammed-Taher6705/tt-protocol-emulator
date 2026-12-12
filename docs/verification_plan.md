@@ -21,7 +21,7 @@ Every feature in ISA v1.0 has at least one directed test, and the reference mode
 | ID | Feature | How it is checked | Tests | Priority |
 | --- | --- | --- | --- | --- |
 | F1 | Host SPI link: all 7 commands, auto-increment, dummy byte on reads | Directed writes and read-backs; SPI driver checks MISO bytes | `t_host_cmds` | 1 |
-| F2 | Host errors: TX FIFO full, RX FIFO empty, CS raised mid-transaction, SCK at the f\_clk / 8 limit | Directed; STATUS error bits checked | `t_host_errors` | 1 |
+| F2 | Host errors: TX FIFO full, RX FIFO empty, CS raised mid-transaction, SCK at the f\_clk / 8 limit | Directed; STATUS error bits checked; chip test test\_cs\_abort\_mid\_transaction | `t_host_errors` | 1 |
 | F3 | Register map and reset values | Read every register after rst\_n; write and read back every R/W bit | `t_regs_reset`, `t_regs_rw` | 1 |
 | F4 | Program memory, 64 x 17 bits | Write and read back all words with walking-ones and random data | `t_pmem`, t\_load\_examples | 1 |
 | F5 | JMP, all 8 conditions, taken and not taken | One directed program per condition; reference model compares PC every tick | `t_jmp` | 1 |
@@ -31,22 +31,22 @@ Every feature in ISA v1.0 has at least one directed test, and the reference mode
 | F9 | PUSH and PULL: block, no-block, if-full, if-empty | Directed with FIFO full and empty | `t_push_pull` | 1 |
 | F10 | MOV: every source and destination, invert and bit-reverse | Directed sweep | `t_mov` | 1 |
 | F11 | SET: pins, pin directions, X, Y, LC | Directed | `t_set` | 1 |
-| F12 | Delay field and side-set with 0, 1 and 2 side-set bits; side-set beating OUT on the same pin (rule 2) | Directed; side-set-during-stall assertion A1 | `t_delay_sideset` | 1 |
-| F13 | Clock divider, integer and fractional; dividers in phase after one CTRL write (rule 6) | Measure average tick rate over 1,000 ticks against the expected ratio | `t_clkdiv` | 1 |
+| F12 | Delay field and side-set with 0, 1 and 2 side-set bits; side-set beating OUT on the same pin (rule 2) | Directed; side-set-during-stall assertion A1; SM test test\_sideset\_two\_bits (rule 18) | `t_delay_sideset` | 1 |
+| F13 | Clock divider, integer and fractional; dividers in phase after one CTRL write (rule 6) | Measure average tick rate over 1,000 ticks against the expected ratio; SM test test\_clkdiv\_zero\_is\_65536 (rule 24) | `t_clkdiv` | 1 |
 | F14 | Wrap top and bottom | Directed | `t_wrap` | 1 |
 | F15 | EXEC from OUT, MOV and the host; bit 16 reads as 0 | Directed | `t_exec` | 1 |
-| F16 | FLAG: set, set-and-wait, clear; host IRQ and IRQ\_EN | Two SMs synchronizing through flags | `t_flags` | 1 |
-| F17 | Pin unit: open-drain, pin directions, input-only and output-only pins, edge detect; IN past P18 reads 0 (rule 3) | Directed; assertion A4 on open-drain | `t_pins` | 1 |
-| F18 | Four SMs running at once on shared program memory; two SMs driving one pin (rule 1) | Four independent programs; reference model per SM | `t_multi_sm` | 1 |
-| F19 | Reset mid-operation, the reload flow, restart through CTRL (rule 7), and FIFO\_CLR | rst\_n during activity, then reload and rerun | `t_reset_reload`, t\_load\_program | 1 |
+| F16 | FLAG: set, set-and-wait, clear; host IRQ and IRQ\_EN | Two SMs synchronizing through flags; chip test test\_host\_irq\_and\_irq\_en | `t_flags` | 1 |
+| F17 | Pin unit: open-drain, pin directions, input-only and output-only pins, edge detect; IN past P18 reads 0 (rule 3) | Directed; assertion A4 on open-drain; chip test test\_open\_drain\_pins | `t_pins` | 1 |
+| F18 | Three SMs running at once on shared program memory (NUM\_SM = 3); host commands to the missing SM3 are harmless; two SMs driving one pin (rule 1) | Three independent programs; reference model per SM; chip test test\_missing\_sm3\_is\_harmless | `t_multi_sm` | 1 |
+| F19 | Reset mid-operation, the reload flow, restart through CTRL (rule 7), and FIFO\_CLR | rst\_n during activity, then reload and rerun; chip test test\_fifo\_clr\_and\_restart | `t_reset_reload`, t\_load\_program | 1 |
 | F20 | Bit stuffing and destuffing, STUFF\_ERR | Directed bit patterns with runs of 4, 5 and 6; CAN and USB lengths | `t_lc_stuff` | 2 |
 | F21 | CRC engine, MSB first without reflection: CAN CRC-15, CRC-16/CCITT-FALSE, CRC-32/MPEG-2 (USB and Ethernet CRCs need bit reflection, which the unit does not have) | Compare against a software CRC in the testbench for random data | `t_lc_crc` | 2 |
-| F22 | UART TX and RX at 9,600 and 115,200 baud; framing error | Paper-check programs; UART monitor | `t_uart` | 1 |
+| F22 | UART TX and RX at 9,600 and 115,200 baud; framing error | Paper-check programs; UART monitor; chip test test\_uart\_rx\_end\_to\_end (RX and framing error); t\_uart passes (TX looped into RX at 115,200 and 9,600 baud, framing error, HOST\_IRQ) | `t_uart` | 1 |
 | F23 | SPI modes 0 and 3 at 1 and 12.5 MHz | Paper-check programs; SPI monitor plus an SPI target model | `t_spi` | 1 |
 | F24 | I2C write, read, ACK and NACK, clock stretching, stuck-bus timeout | Paper-check program; I2C monitor plus an I2C target model that can stretch | `t_i2c` | 1 |
 | F25 | JTAG IDCODE read and a long DR shift | JTAG target model with a TAP state machine | `t_jtag` | 2 |
 | F26 | CAN frame transmit and receive, with arbitration loss | CAN bus model with a second node | `t_can` | 3 |
-| F27 | Constrained-random instruction streams on 1 to 4 SMs | Random generator; reference model in lockstep | `t_random` | 2 |
+| F27 | Constrained-random instruction streams on 1 to 3 SMs | Random generator; reference model in lockstep | `t_random` | 2 |
 | F28 | Gate-level: UART, SPI and I2C on the hardened netlist | Same tests on the netlist | `t_gl_*` | 2 |
 
 ## Assertions
@@ -160,5 +160,6 @@ Mohammed confirmed these rules on November 24; the reference model and the RTL b
 | 29 | CRC\_POLY written as 0x99, 0x45, 0, 0 over SPI gives CRC-15/CAN results (chip test) |
 | 30 | An input change on P0 and P18 is not visible in pins\_in after 1 clock and is visible after 2 (test/pins); monitors and the reference model add the same 2-clock input delay |
 | 31 | Write 0xFF to a whole SM block: each byte reads back its used-bit mask, reserved bytes read 0 (chip test test\_config\_unused\_bits\_read\_zero) |
+| 32 | Enable without restart runs from word 0; restart + enable runs from START (t\_uart: uart\_rx at a non-zero START in demo\_uart\_can) |
 
 STATUS bits (\[0\] TX overflow, \[1\] RX underflow, \[2\] SM IRQ, \[3\] STUFF\_ERR) and the SM config byte layout are in the ISA doc's register map; the host-link tests check both.

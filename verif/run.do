@@ -25,6 +25,7 @@ set ALL_TESTS {
     t_lc_tx
     t_lc_rx
     t_can_tx
+    t_uart
 }
 
 # Design files (read only, from the repo)

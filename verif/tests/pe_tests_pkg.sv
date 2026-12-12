@@ -19,6 +19,7 @@ package pe_tests_pkg;
     `include "t_lc_tx.svh"
     `include "t_lc_rx.svh"
     `include "t_can_tx.svh"
+    `include "t_uart.svh"
 
     // +TEST=<name>  ->  test object (null if the name is unknown)
     function automatic pe_base_test create(string name, pe_env env);
@@ -32,6 +33,7 @@ package pe_tests_pkg;
             "t_lc_tx":         begin t_lc_tx         t = new(env); return t; end
             "t_lc_rx":         begin t_lc_rx         t = new(env); return t; end
             "t_can_tx":        begin t_can_tx        t = new(env); return t; end
+            "t_uart":          begin t_uart          t = new(env); return t; end
             default:           return null;
         endcase
     endfunction
