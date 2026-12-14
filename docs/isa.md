@@ -210,7 +210,7 @@ bitloop:
 .wrap
 ```
 
-At div = 1 and 50 MHz this gives SCK = 12.5 MHz. Mode 3 is in Paper check.
+At div = 2 and 50 MHz this gives SCK = 6.25 MHz, the fastest that works (rule 33). Mode 3 is in Paper check.
 
 ## Corner-case rules
 
@@ -253,6 +253,7 @@ Confirmed November 24 from the verification plan; the RTL and the reference mode
 | 30 | External input pins (P0–P7 from uio\_in, P14–P18 from ui\_in\[7:3\]) | Pass through a 2-flop synchronizer: the SMs see a change 2 clocks (40 ns at 50 MHz) after it happens. P8–P13 read back the driven value with no extra delay |
 | 31 | Config bits with no hardware behind them | Read back as 0, as do the reserved bytes 19 and 28–31 (e.g. writing 0xFF to SET\_COUNT reads back 0x07) |
 | 32 | PC after reset | 0 for every SM; START takes effect only on a CTRL restart. A program that does not begin at word 0 needs restart + enable in one write (e.g. CTRL 0x11 for SM0) |
+| 33 | Fastest SPI controller SCK | f\_clk / 8 (CLKDIV 2: 6.25 MHz at 50 MHz) for spi\_mode0 and spi\_mode3, the same limit as the host link. MISO passes the input synchronizer (rule 30), so at CLKDIV 1 every bit the SM reads is the bit before. CLKDIV 2 needs the MISO round trip (pads + target delay) under about 25 ns, CLKDIV 3 under about 45 ns; prefer CLKDIV 3 or more on the board |
 
 ## Paper check (task 9)
 
@@ -264,8 +265,8 @@ The ISA can express UART, SPI modes 0 and 3, and a full I2C controller, and all 
 | --- | --- | --- | --- | --- |
 | UART TX 8N1 | 6 | 8 | 54.25 | 115,200 baud |
 | UART RX 8N1 | 10 | 8 | 54.25 | 115,200 baud |
-| SPI mode 0 | 2 | 4 | 1 | 12.5 MHz SCK |
-| SPI mode 3 | 5 | 4, plus 2 per byte | 1 | 12.5 MHz SCK |
+| SPI mode 0 | 2 | 4 | 1 | 6.25 MHz SCK (rule 33) |
+| SPI mode 3 | 5 | 4, plus 2 per byte | 1 | 6.25 MHz SCK (rule 33) |
 | I2C controller (start, write, read, stop) | 29 | 20 | 25 | 100 kHz |
 | I2C controller, fast mode | same | 20 | 7 | 357 kHz |
 
@@ -324,7 +325,7 @@ bit:
 .wrap
 ```
 
-SCK is 2 ticks low, 2 ticks high per bit, so 12.5 MHz at div 1, with 2 extra high ticks between bytes.
+SCK is 2 ticks low, 2 ticks high per bit, so 6.25 MHz at div 2 (rule 33), with 2 extra high ticks between bytes.
 
 ### I2C controller
 

@@ -42,7 +42,7 @@ Every feature in ISA v1.0 has at least one directed test, and the reference mode
 | F20 | Bit stuffing and destuffing, STUFF\_ERR | Directed bit patterns with runs of 4, 5 and 6; CAN and USB lengths | `t_lc_stuff` | 2 |
 | F21 | CRC engine, MSB first without reflection: CAN CRC-15, CRC-16/CCITT-FALSE, CRC-32/MPEG-2 (USB and Ethernet CRCs need bit reflection, which the unit does not have) | Compare against a software CRC in the testbench for random data | `t_lc_crc` | 2 |
 | F22 | UART TX and RX at 9,600 and 115,200 baud; framing error | Paper-check programs; UART monitor; chip test test\_uart\_rx\_end\_to\_end (RX and framing error); t\_uart passes (TX looped into RX at 115,200 and 9,600 baud, framing error, HOST\_IRQ) | `t_uart` | 1 |
-| F23 | SPI modes 0 and 3 at 1 and 12.5 MHz | Paper-check programs; SPI monitor plus an SPI target model | `t_spi` | 1 |
+| F23 | SPI modes 0 and 3 at 1 and 6.25 MHz; 12.5 MHz reads MISO one bit late (rule 33) | Paper-check programs; SPI monitor plus an SPI target model | `t_spi` | 1 |
 | F24 | I2C write, read, ACK and NACK, clock stretching, stuck-bus timeout | Paper-check program; I2C monitor plus an I2C target model that can stretch | `t_i2c` | 1 |
 | F25 | JTAG IDCODE read and a long DR shift | JTAG target model with a TAP state machine | `t_jtag` | 2 |
 | F26 | CAN frame transmit and receive, with arbitration loss | CAN bus model with a second node | `t_can` | 3 |
@@ -161,5 +161,6 @@ Mohammed confirmed these rules on November 24; the reference model and the RTL b
 | 30 | An input change on P0 and P18 is not visible in pins\_in after 1 clock and is visible after 2 (test/pins); monitors and the reference model add the same 2-clock input delay |
 | 31 | Write 0xFF to a whole SM block: each byte reads back its used-bit mask, reserved bytes read 0 (chip test test\_config\_unused\_bits\_read\_zero) |
 | 32 | Enable without restart runs from word 0; restart + enable runs from START (t\_uart: uart\_rx at a non-zero START in demo\_uart\_can) |
+| 33 | spi\_mode0 and spi\_mode3 at CLKDIV 1: MOSI correct, RX FIFO = the target's bytes one bit late; at CLKDIV 2 and 12.5 both correct (t\_spi) |
 
 STATUS bits (\[0\] TX overflow, \[1\] RX underflow, \[2\] SM IRQ, \[3\] STUFF\_ERR) and the SM config byte layout are in the ISA doc's register map; the host-link tests check both.
