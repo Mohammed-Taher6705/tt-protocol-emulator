@@ -269,19 +269,25 @@
                                         addr    <= addr + 8'd1;
                                     end
                                 end
+                                // Rule 34: an entry is only looked at here (its high
+                                // byte goes out next); it is popped, or the underflow
+                                // error set if there was none, once the host has
+                                // clocked that high byte out. So the look-ahead after
+                                // the last byte of a frame neither loses an entry nor
+                                // sets a false underflow. item[23] = no entry.
                                 C_READ_RX: begin
                                     if (k == 2'd0) begin
                                         if (rx_empt) begin
-                                            item             <= 24'd0;
-                                            tx_next          <= 8'h00;
-                                            err_rx_underflow <= 1'b1;
+                                            item    <= 24'h800000;
+                                            tx_next <= 8'h00;
                                         end else begin
                                             item    <= {8'd0, rx_sel};
                                             tx_next <= rx_sel[15:8];
-                                            rx_pop  <= 1'b1;
                                         end
                                         k <= 2'd1;
                                     end else begin
+                                        if (item[23]) err_rx_underflow <= 1'b1;
+                                        else          rx_pop           <= 1'b1;
                                         tx_next <= item[7:0];
                                         k       <= 2'd0;
                                     end

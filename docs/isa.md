@@ -254,6 +254,7 @@ Confirmed November 24 from the verification plan; the RTL and the reference mode
 | 31 | Config bits with no hardware behind them | Read back as 0, as do the reserved bytes 19 and 28–31 (e.g. writing 0xFF to SET\_COUNT reads back 0x07) |
 | 32 | PC after reset | 0 for every SM; START takes effect only on a CTRL restart. A program that does not begin at word 0 needs restart + enable in one write (e.g. CTRL 0x11 for SM0) |
 | 33 | Fastest SPI controller SCK | f\_clk / 8 (CLKDIV 2: 6.25 MHz at 50 MHz) for spi\_mode0 and spi\_mode3, the same limit as the host link. MISO passes the input synchronizer (rule 30), so at CLKDIV 1 every bit the SM reads is the bit before. CLKDIV 2 needs the MISO round trip (pads + target delay) under about 25 ns, CLKDIV 3 under about 45 ns; prefer CLKDIV 3 or more on the board |
+| 34 | READ\_RX and the look-ahead byte | The chip prepares the next byte to send after each byte it receives, also after the last byte of a frame. An RX entry is therefore only looked at when its high byte is prepared; it leaves the FIFO once the host has clocked that high byte out. If there was no entry, the RX underflow error (rule 5) is set at that point, not before. Reading 1 of 2 entries leaves the second in the FIFO and sets no error. Found December 20 (before: the look-ahead popped and lost the next entry, or set a false underflow) |
 
 ## Paper check (task 9)
 
@@ -267,8 +268,8 @@ The ISA can express UART, SPI modes 0 and 3, and a full I2C controller, and all 
 | UART RX 8N1 | 10 | 8 | 54.25 | 115,200 baud |
 | SPI mode 0 | 2 | 4 | 1 | 6.25 MHz SCK (rule 33) |
 | SPI mode 3 | 5 | 4, plus 2 per byte | 1 | 6.25 MHz SCK (rule 33) |
-| I2C controller (start, write, read, stop) | 29 | 20 | 25 | 100 kHz |
-| I2C controller, fast mode | same | 20 | 7 | 357 kHz |
+| I2C controller (command driven: start, repeated start, write, read, stop) | 37 | 21 | 25 | 95 kHz |
+| I2C controller, fast mode | same | 21 | 7 | 340 kHz |
 
 ### Gaps found
 
@@ -277,7 +278,7 @@ The ISA can express UART, SPI modes 0 and 3, and a full I2C controller, and all 
 | 1 | WAIT used a 4-bit pin index relative to IN\_BASE. With the I2C pin map (SCL = P6, SDA = P7), IN\_BASE must be SDA for reading data, so SCL sat below the base and WAIT could not reach it for clock stretching. | **ISA change:** WAIT now takes an absolute 5-bit pin index \[4:0\], and the timeout bit T moves to bit 16. Applied above. |
 | 2 | ISR is 16 bits and shifts right, so a received byte lands in ISR\[15:8\]. | Rule: `in null, 8` before `push` right-aligns it. Costs one word, no ISA change. |
 | 3 | The autopull threshold is per SM, so an I2C program cannot autopull 8-bit data and 1-bit ACK values. | Rule: use explicit `pull` in the read path. |
-| 4 | A host-injected `EXEC JMP` reaches only words 0 to 31. | Rule: place program entry points (I2C start, read, stop) in the lower 32 words. |
+| 4 | A host-injected `EXEC JMP` reaches only words 0 to 31. | Rule: place program entry points in the lower 32 words. The I2C program no longer needs this: the host's TX word carries the routine address and the program jumps with `out pc, 6`, which reaches all 64 words. |
 | 5 | At 400 kHz with div 6.25, SCL low is 1.25 µs, under the 1.3 µs I2C minimum. | Use div 7 (357 kHz), or retune delays in RTL bring-up. |
 | 6 | SDA must not change in the same tick SCL falls. | Rule: drop SCL on the last instruction of a bit; change SDA on the next tick. Applied in the I2C code below. |
 | 7 | Found in review: the first UART TX sketch drove TX through side-set and OUT at once. By corner-case rule 2 side-set wins, so every data bit would have been overwritten. | Fixed: UART TX now uses SET for the start and stop bits and no side-set (6 words). Rule: never map side-set and OUT or SET to the same pin. |
@@ -329,47 +330,77 @@ SCK is 2 ticks low, 2 ticks high per bit, so 6.25 MHz at div 2 (rule 33), with 2
 
 ### I2C controller
 
-Side-set 1 bit = SCL (P6); OUT\_BASE = SET\_BASE = IN\_BASE = JMP\_PIN = SDA (P7); both pins open-drain; MSB first; ISR shifts left, autopush 8; autopull off. At div 30 a tick is 0.5 µs, so a 20-tick bit is 10 µs (100 kHz). The host starts each routine with an injected `JMP`.
+Side-set 1 bit = SCL (P6); OUT\_BASE = SET\_BASE = IN\_BASE = JMP\_PIN = SDA (P7); both pins open-drain (PIN\_OD = 0xC0); MSB first both ways; autopush 8; autopull off. Before setting PIN\_OD the host EXECs `set pins, 1 side 1` (0xF001) so both lines start released.
+
+**Command driven (December 20).** The host sends one TX FIFO word per bus step. Its top 6 bits are the address of the routine to run, taken from the assembler's labels in prog.json, so the program can sit anywhere in the 64 words and no step needs an injected `JMP`. The SM waits in `idle` (bus free, SCL high) or in `busy` (between bytes, SCL low).
+
+| Step | TX word | What the SM does |
+| --- | --- | --- |
+| START | {start, timeout\[9:0\]} | From `idle`: START. Y = timeout in ticks for the ACK waits of this transaction |
+| RESTART | {restart, timeout\[9:0\]} | From `busy`: repeated START |
+| WRITE | {write, byte\[7:0\], 2'b00} | 8 bits, then the target's ACK bit |
+| READ | {read, nack, 9'b0} | 8 bits into the RX FIFO, then ACK (0) or NACK (1) |
+| STOP | {stop, 10'b0} | STOP (waits for SCL high if a target still holds it), then `idle` |
+
+A target NACK sets flag 0, an ACK wait that runs out of Y sets flag 1, both with host IRQ. The SM then holds SCL low until the host clears the flag. The host flushes the TX FIFO (FIFO\_CLR), clears the flag and STATUS\[2\], and sends STOP. If a target still holds SDA low after a timeout (it was in the middle of an ACK or a byte), the host first clocks it free with READ steps, the usual 9-clock bus recovery, then sends STOP.
+
+Timing: every SCL low is 10 or more ticks and every SCL high 9 or more, also after clock stretching (the SM sees SCL rise up to 1 tick late). A bit is 21 ticks: 95 kHz at div 30 and 60 MHz (0.5 µs tick), 79 kHz at div 30 and 50 MHz. Standard mode holds for any tick of 0.47 µs or more.
 
 ```
-start:                                  ; SCL and SDA released (bus idle)
-    set   pins, 1         side 1 [9]
-    set   pins, 0         side 1 [9]   ; SDA falls while SCL high: START
-    nop                   side 0       ; SCL low
-write_byte:                             ; host has pushed the byte
-    pull  block           side 0
-    set   x, 7            side 0
+.program i2c
+.side_set 1
+idle:                           ; bus free, SCL and SDA released: wait for START
+    pull block side 1
+    out pc, 6 side 1
+restart:                        ; SCL low after a byte
+    set pins, 1 side 0 [8]      ; release SDA while SCL is still low
+start:
+    out y, 10 side 1            ; Y = ACK timeout; SCL high
+    set pins, 1 side 1 [9]      ; both high: tBUF from idle, tSU;STA after restart
+    set pins, 0 side 1 [9]      ; SDA falls while SCL high: START
+busy:                           ; SCL low between bytes: wait for the next step
+    pull block side 0
+    out pc, 6 side 0
+write:
+    set x, 7 side 0
 wbit:
-    out   pins, 1         side 0 [8]   ; SDA changes 1 tick after SCL fell (gap 6)
-    nop                   side 1 [1]   ; release SCL
-    wait  1 pin 6         side 1 [6]   ; clock stretching, then SCL high ~4 µs
-    jmp   x-- wbit        side 0       ; SCL low
-    set   pins, 1         side 0 [8]   ; release SDA for the ACK bit
-    nop                   side 1 [1]
-    wait  1 pin 6, T      side 1 [5]   ; Y preloaded: give up on a stuck bus
-    jmp   tmo bus_stuck   side 1
-    jmp   pin nack        side 1       ; SDA high while SCL high: NACK
-    nop                   side 0       ; SCL low, ACK received
-read_byte:                              ; host pushes 0 (ACK) or 1 (NACK)
-    set   pins, 1         side 0       ; release SDA
-    set   x, 7            side 0 [7]
+    out pins, 1 side 0 [8]      ; SDA changes 1 tick after SCL fell
+    nop side 1 [1]              ; release SCL
+    wait 1 pin 6 side 1 [8]     ; clock stretching, then SCL high 9+ ticks
+    jmp x-- wbit side 0         ; SCL low
+    set pins, 1 side 0 [8]      ; release SDA for the ACK bit
+    nop side 1 [1]
+    wait 1 pin 6, T side 1 [6]  ; Y counts down while a target holds SCL low
+    jmp tmo bus_stuck side 1
+    jmp pin nack side 1         ; SDA high while SCL high: NACK
+    jmp busy side 0             ; ACK: SCL low, next step
+read:
+    set pins, 1 side 0          ; release SDA
+    set x, 7 side 0 [7]
 rbit:
-    nop                   side 1 [1]   ; release SCL
-    wait  1 pin 6         side 1 [3]
-    in    pins, 1         side 1 [2]   ; sample SDA mid-way through SCL high
-    jmp   x-- rbit        side 0 [8]   ; autopush sends the byte after bit 8
-    pull  block           side 0       ; ACK value (gap 3)
-    out   pins, 1         side 0 [8]
-    nop                   side 1 [1]
-    wait  1 pin 6         side 1 [6]
-    nop                   side 0
+    nop side 1 [1]              ; release SCL
+    wait 1 pin 6 side 1 [5]
+    in pins, 1 side 1 [2]       ; sample SDA mid-way through SCL high
+    jmp x-- rbit side 0 [9]     ; autopush sends the byte after bit 8
+    out pins, 1 side 0 [8]      ; ACK (0) or NACK (1) from the command word
+    nop side 1 [1]
+    wait 1 pin 6 side 1 [8]
+    jmp busy side 0
 stop:
-    set   pins, 0         side 0 [9]   ; SDA low
-    nop                   side 1 [9]   ; SCL high
-    set   pins, 1         side 1 [9]   ; SDA rises while SCL high: STOP
+    set pins, 0 side 0 [9]      ; SDA low
+    wait 1 pin 6 side 1 [9]     ; SCL high (waits while a target still holds it low)
+    set pins, 1 side 1 [9]      ; SDA rises while SCL high: STOP
+    jmp idle side 1
+; errors: SCL falls first (side 0), flag + host IRQ, wait until the host clears the flag
+nack:
+    flag setwait 0, host side 0
+    jmp busy side 0
+bus_stuck:
+    flag setwait 1, host side 0
+    jmp busy side 0
 ```
 
-The `bus_stuck` and `nack` handlers (one `flag set` with host IRQ each, then `jmp stop`) are not shown and bring the count to about 32 words. The whole I2C program fits in words 0 to 31, so every entry point can be reached by an injected JMP (gap 4). Word counts in the summary include only the paths above.
+37 words. The earlier 33-word version had no way to write data, read more than one byte or send a repeated START, ran on from STOP into the NACK handler, and changed SDA on the same tick as SCL fell in the error path; `t_i2c` found these on December 20.
 
 ## Design decisions
 

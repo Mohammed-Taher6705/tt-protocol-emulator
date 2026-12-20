@@ -1,47 +1,70 @@
-; I2C controller (start, write, read, stop) - 100 kHz at div 30, 60 MHz.
-; side-set 1 bit = SCL (P6); OUT/SET/IN/JMP_PIN = SDA (P7), both open-drain.
-; The host starts each routine with an injected JMP, so entry points must sit in words 0-31.
+; I2C controller, command driven: START, repeated START, write, read, ACK/NACK, STOP.
+; 95 kHz at CLKDIV 30 and 60 MHz (0.5 us tick, 21 ticks per bit), 79 kHz at 50 MHz.
+; Every SCL low is 10+ ticks and every SCL high 9+ ticks, also after clock stretching
+; (the SM sees SCL rise up to 1 tick late), so standard mode holds down to 0.47 us per tick.
+; side-set 1 bit = SCL (P6); SET/OUT/IN/JMP_PIN = SDA (P7); PIN_OD = 0xC0 (both open-drain).
+; OUT and IN MSB first, autopull off, autopush at 8 bits.
+; Before PIN_OD is set the host EXECs 'set pins, 1 side 1' (0xF001), so both lines start released.
+;
+; The host sends one TX FIFO word per bus step. Its top 6 bits are the address of
+; the routine (a label in prog.json, absolute), so the program can sit anywhere in
+; the 64 words and no step needs an injected JMP:
+;   START    {start,   timeout[9:0]}      from bus idle. Y = timeout in ticks for the ACK waits
+;   RESTART  {restart, timeout[9:0]}      repeated START, after a byte
+;   WRITE    {write,   byte[7:0], 2'b00}  8 bits out, then the target's ACK bit
+;   READ     {read,    nack, 9'b0}        8 bits into the RX FIFO, then ACK (0) or NACK (1)
+;   STOP     {stop,    10'b0}             STOP, bus idle
+; Target NACK -> flag 0, ACK wait timed out -> flag 1, both with host IRQ. The SM then
+; holds SCL low until the host clears the flag; the host flushes the TX FIFO
+; (FIFO_CLR) and sends STOP.
 .program i2c
 .side_set 1
-start:                          ; SCL and SDA released (bus idle)
-    set pins, 1 side 1 [9]
+idle:                           ; bus free, SCL and SDA released: wait for START
+    pull block side 1
+    out pc, 6 side 1
+restart:                        ; SCL low after a byte
+    set pins, 1 side 0 [8]      ; release SDA while SCL is still low
+start:
+    out y, 10 side 1            ; Y = ACK timeout; SCL high
+    set pins, 1 side 1 [9]      ; both high: tBUF from idle, tSU;STA after restart
     set pins, 0 side 1 [9]      ; SDA falls while SCL high: START
-    nop side 0                  ; SCL low
-write_byte:                     ; host has pushed the byte
+busy:                           ; SCL low between bytes: wait for the next step
     pull block side 0
+    out pc, 6 side 0
+write:
     set x, 7 side 0
 wbit:
     out pins, 1 side 0 [8]      ; SDA changes 1 tick after SCL fell
     nop side 1 [1]              ; release SCL
-    wait 1 pin 6 side 1 [6]     ; clock stretching, then SCL high ~4 us
+    wait 1 pin 6 side 1 [8]     ; clock stretching, then SCL high 9+ ticks
     jmp x-- wbit side 0         ; SCL low
     set pins, 1 side 0 [8]      ; release SDA for the ACK bit
     nop side 1 [1]
-    wait 1 pin 6, T side 1 [5]  ; Y preloaded: give up on a stuck bus
+    wait 1 pin 6, T side 1 [6]  ; Y counts down while a target holds SCL low
     jmp tmo bus_stuck side 1
     jmp pin nack side 1         ; SDA high while SCL high: NACK
-    nop side 0                  ; SCL low, ACK received
-read_byte:                      ; host pushes 0 (ACK) or 1 (NACK)
+    jmp busy side 0             ; ACK: SCL low, next step
+read:
     set pins, 1 side 0          ; release SDA
     set x, 7 side 0 [7]
 rbit:
     nop side 1 [1]              ; release SCL
-    wait 1 pin 6 side 1 [3]
+    wait 1 pin 6 side 1 [5]
     in pins, 1 side 1 [2]       ; sample SDA mid-way through SCL high
-    jmp x-- rbit side 0 [8]     ; autopush sends the byte after bit 8
-    pull block side 0           ; ACK value
-    out pins, 1 side 0 [8]
+    jmp x-- rbit side 0 [9]     ; autopush sends the byte after bit 8
+    out pins, 1 side 0 [8]      ; ACK (0) or NACK (1) from the command word
     nop side 1 [1]
-    wait 1 pin 6 side 1 [6]
-    nop side 0
+    wait 1 pin 6 side 1 [8]
+    jmp busy side 0
 stop:
     set pins, 0 side 0 [9]      ; SDA low
-    nop side 1 [9]              ; SCL high
+    wait 1 pin 6 side 1 [9]     ; SCL high (waits while a target still holds it low)
     set pins, 1 side 1 [9]      ; SDA rises while SCL high: STOP
-; error handlers (not shown in the ISA doc): flag + host IRQ, then release the bus
+    jmp idle side 1
+; errors: SCL falls first (side 0), flag + host IRQ, wait until the host clears the flag
 nack:
-    flag set 0, host side 1
-    jmp stop side 1
+    flag setwait 0, host side 0
+    jmp busy side 0
 bus_stuck:
-    flag set 1, host side 1
-    jmp stop side 1
+    flag setwait 1, host side 0
+    jmp busy side 0

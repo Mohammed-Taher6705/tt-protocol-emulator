@@ -73,7 +73,7 @@ def test_side_set_packs_top_bits_of_delay_field():
 
 # ---- the sample programs from the ISA document ---------------------------------
 @pytest.mark.parametrize("name,words", [
-    ("uart_tx", 6), ("uart_rx", 10), ("spi_mode0", 2), ("spi_mode3", 5), ("i2c", 33),
+    ("uart_tx", 6), ("uart_rx", 10), ("spi_mode0", 2), ("spi_mode3", 5), ("i2c", 37),
     ("jtag", 8), ("can_tx", 36), ("can_rx", 5),
 ])
 def test_isa_examples_assemble_with_documented_sizes(name, words):
@@ -82,15 +82,26 @@ def test_isa_examples_assemble_with_documented_sizes(name, words):
     assert a.n_used == words
 
 
-def test_i2c_entry_points_reachable_by_exec_jmp():
-    a = assemble((EX / "i2c.pasm").read_text())
-    labels = a.programs[0].labels
-    for name in ("start", "write_byte", "read_byte", "stop"):
-        assert labels[name][0] < 32
+# i2c is command driven: the host's TX word carries the routine address in its top
+# 6 bits ('out pc, 6'), so every routine must be reachable at any origin, in every image.
+@pytest.mark.parametrize("src,prefix", [
+    ("i2c", ""), ("demo_i2c_spi_jtag", ""), ("demo_uart_spi_i2c", ""), ("demo_uart_spi_i2c_jtag", "i2c_"),
+])
+def test_i2c_routines_reachable_by_out_pc(src, prefix):
+    a = assemble((EX / f"{src}.pasm").read_text())
+    assert a.ok, [d.format() for d in a.diagnostics]
+    p = [q for q in a.programs if q.name == "i2c"][0]
+    for name in ("idle", "start", "restart", "busy", "write", "read", "stop"):
+        assert 0 <= p.labels[prefix + name][0] < 64
+    assert p.labels[prefix + "idle"][0] == p.base            # the SM starts there after reset / restart
+    for d in ("idle", "busy"):                                # pull block, then out pc, 6
+        w = a.words[p.labels[prefix + d][0] + 1]
+        assert (w >> 13) & 7 == 0b011 and (w >> 5) & 7 == 0b101 and w & 0x1F == 6
 
 
 @pytest.mark.parametrize("demo,used", [
-    ("demo_uart_spi_i2c", 51), ("demo_uart_can", 57), ("demo_i2c_spi_jtag", 43),
+    ("demo_uart_spi_i2c", 55), ("demo_uart_can", 57), ("demo_i2c_spi_jtag", 47),
+    ("demo_uart_spi_i2c_jtag", 53), ("demo_uart_spi_jtag_can", 52),
 ])
 def test_demo_images_fit_in_64_words(demo, used):
     a = assemble((EX / f"{demo}.pasm").read_text())
@@ -101,7 +112,7 @@ def test_demo_images_fit_in_64_words(demo, used):
 def test_all_programs_share_one_image():
     a = assemble((EX / "demo_uart_spi_i2c.pasm").read_text())
     assert [p.name for p in a.programs] == ["i2c", "uart_tx", "uart_rx", "spi_mode0"]
-    assert a.programs[1].base == 33            # placed right after i2c
+    assert a.programs[1].base == 37            # placed right after i2c
     # jump targets in later programs are absolute addresses
     uart_tx = a.programs[1]
     jmp = a.words[uart_tx.base + 4]

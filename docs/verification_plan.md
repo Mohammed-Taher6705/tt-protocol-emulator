@@ -9,7 +9,7 @@ The chip is verified in a class-based SystemVerilog testbench on QuestaSim, with
 The host driver sends the same transactions to the DUT and to the reference model, so both start each tick from the same state; the scoreboard then compares pins and FIFO data on every tick. Protocol monitors decode the pins into bytes and frames, so a failure reads as "wrong I2C ACK" rather than "pin 7 differs at tick 1,204".
 
 - **Language and style:** class-based SystemVerilog with interfaces and virtual interfaces. UVM is optional; the class structure (driver, monitor, scoreboard, coverage) is the same, so it can move to UVM later if time allows.
-- **Reference model:** a SystemVerilog class per SM that executes the 17-bit instructions with the same tick timing as the RTL. It is the single source of expected behaviour, so it is written from the ISA doc, never from the RTL.
+- **Reference model:** a SystemVerilog class per SM that executes the 17-bit instructions with the same tick timing as the RTL. It is the single source of expected behaviour, so it is written from the ISA doc, never from the RTL. (December 20: its READ\_RX code had been modelled on the RTL and copied the look-ahead bug, so the scoreboard could not see it. Rule 34 now states the behaviour, and both follow it. Any other part written from the RTL needs the same review.)
 - **Programs:** tests use the Python assembler's memory images, so the assembler is tested on every run.
 - **CI:** the cocotb test in the template's `test` folder covers program load and one UART loopback, so the Tiny Tapeout flow passes with open-source tools only.
 - **Status (December 1):** the skeleton is in `verif/`: interface with host and monitor clocking blocks, clock and reset driver, host SPI driver for all 7 commands, assembler image loader, SM config class, environment and base test with `+TEST` selection, watchdog and verdict. `run.do` assembles every example before compiling. Running tests: `t_host_cmds`, `t_load_program`, `t_load_examples`. Run with `do run.do <test>` in `verif/`.
@@ -21,7 +21,7 @@ Every feature in ISA v1.0 has at least one directed test, and the reference mode
 | ID | Feature | How it is checked | Tests | Priority |
 | --- | --- | --- | --- | --- |
 | F1 | Host SPI link: all 7 commands, auto-increment, dummy byte on reads | Directed writes and read-backs; SPI driver checks MISO bytes | `t_host_cmds` | 1 |
-| F2 | Host errors: TX FIFO full, RX FIFO empty, CS raised mid-transaction, SCK at the f\_clk / 8 limit | Directed; STATUS error bits checked; chip test test\_cs\_abort\_mid\_transaction | `t_host_errors` | 1 |
+| F2 | Host errors: TX FIFO full, RX FIFO empty, CS raised mid-transaction, SCK at the f\_clk / 8 limit; READ\_RX look-ahead (rule 34) | Directed; STATUS error bits checked; chip tests test\_cs\_abort\_mid\_transaction and test\_read\_rx\_one\_entry\_at\_a\_time; t\_i2c part 2 | `t_host_errors` | 1 |
 | F3 | Register map and reset values | Read every register after rst\_n; write and read back every R/W bit | `t_regs_reset`, `t_regs_rw` | 1 |
 | F4 | Program memory, 64 x 17 bits | Write and read back all words with walking-ones and random data | `t_pmem`, t\_load\_examples | 1 |
 | F5 | JMP, all 8 conditions, taken and not taken | One directed program per condition; reference model compares PC every tick | `t_jmp` | 1 |
@@ -43,7 +43,7 @@ Every feature in ISA v1.0 has at least one directed test, and the reference mode
 | F21 | CRC engine, MSB first without reflection: CAN CRC-15, CRC-16/CCITT-FALSE, CRC-32/MPEG-2 (USB and Ethernet CRCs need bit reflection, which the unit does not have) | Compare against a software CRC in the testbench for random data | `t_lc_crc` | 2 |
 | F22 | UART TX and RX at 9,600 and 115,200 baud; framing error | Paper-check programs; UART monitor; chip test test\_uart\_rx\_end\_to\_end (RX and framing error); t\_uart passes (TX looped into RX at 115,200 and 9,600 baud, framing error, HOST\_IRQ) | `t_uart` | 1 |
 | F23 | SPI modes 0 and 3 at 1 and 6.25 MHz; 12.5 MHz reads MISO one bit late (rule 33) | Paper-check programs; SPI monitor plus an SPI target model | `t_spi` | 1 |
-| F24 | I2C write, read, ACK and NACK, clock stretching, stuck-bus timeout | Paper-check program; I2C monitor plus an I2C target model that can stretch | `t_i2c` | 1 |
+| F24 | I2C write, read, ACK and NACK, repeated START, clock stretching, stuck-bus timeout | Command-driven program (ISA doc); I2C monitor with standard-mode timing; EEPROM-like target model that can NACK, stretch and hang; t\_i2c passes at 50 MHz and with +CLK\_MHZ=60 | `t_i2c` | 1 |
 | F25 | JTAG IDCODE read and a long DR shift | JTAG target model with a TAP state machine | `t_jtag` | 2 |
 | F26 | CAN frame transmit and receive, with arbitration loss | CAN bus model with a second node | `t_can` | 3 |
 | F27 | Constrained-random instruction streams on 1 to 3 SMs | Random generator; reference model in lockstep | `t_random` | 2 |
@@ -58,7 +58,7 @@ These SVA properties live in a separate file bound to the RTL with `bind`, so th
 | A1 | Side-set pins change only on the first tick of an instruction, and hold through any stall and through the delay |
 | A2 | The delay counter never exceeds the delay field, and the SM fetches no new instruction while it is non-zero |
 | A3 | The PC stays within 0 to 63 and changes only by +1, a wrap, a taken JMP (including one injected by EXEC), `OUT PC`, `MOV PC` or a restart |
-| A4 | An open-drain pin never drives high: when PIN\_OD is set, output enable is on only while the output value is 0 |
+| A4 | An open-drain pin never drives high: when PIN\_OD is set, output enable is on only while the output value is 0. In `tb/pe_sva.sv`, bound to `pe_pins` (December 20) |
 | A5 | No FIFO overflows or underflows: a write to a full FIFO or a read from an empty one either stalls the SM or sets the host error bit |
 | A6 | A WAIT with timeout ends within Y + 1 ticks and sets TIMEOUT exactly when the condition was not met |
 | A7 | HOST\_IRQ equals the OR of the enabled flag and FIFO events |

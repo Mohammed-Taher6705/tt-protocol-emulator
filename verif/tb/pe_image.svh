@@ -10,6 +10,16 @@
 class pe_prog_info;
     string name;
     int    origin, length, start, wrap_bottom, wrap_top, side_set;
+    int    labels[string];                      // label -> absolute word address
+
+    // Address of a label (pe_error if the program has no such label)
+    function int label(string n);
+        if (!labels.exists(n)) begin
+            pe_error($sformatf("program %s has no label '%s'", name, n));
+            return 0;
+        end
+        return labels[n];
+    endfunction
 
     function string convert2string();
         return $sformatf("%s @%0d len=%0d start=%0d wrap=%0d..%0d side_set=%0d",
@@ -83,9 +93,10 @@ class pe_image;
             return 0;
         end
         while ($fgets(line, fd)) begin
-            // skip the labels block: a label may be called "start"
+            // labels block: "name": address, one per line (a label may be called "start")
             if (in_labels) begin
                 if (contains(line, "}")) in_labels = 0;
+                else if (p != null) add_label(p, line);
                 continue;
             end
             if (contains(line, "\"labels\"")) begin
@@ -112,6 +123,17 @@ class pe_image;
             return 0;
         end
         return 1;
+    endfunction
+
+    // '        "wbit": 9,'  ->  p.labels["wbit"] = 9
+    static function void add_label(pe_prog_info p, string line);
+        int q[$];
+        int v;
+        for (int i = 0; i < line.len(); i++)
+            if (line[i] == "\"") q.push_back(i);
+        if (q.size() < 2 || q[1] <= q[0] + 1) return;
+        if ($sscanf(line.substr(q[1] + 1, line.len() - 1), " : %d", v) == 1)
+            p.labels[line.substr(q[0] + 1, q[1] - 1)] = v;
     endfunction
 
     // ------------------------------------------------------------ string helpers

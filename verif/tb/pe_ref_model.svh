@@ -699,15 +699,22 @@ class pe_ref_model;
                             2'd1: begin n.tx_next = s.item[15:8]; n.k = 2; end
                             default: begin n.tx_next = s.item[7:0]; n.k = 0; n.addr = s.addr + 1; end
                         endcase
+                        // rule 34: look at the head entry first; it leaves the FIFO
+                        // (or rule 5's underflow is set) only once the host has
+                        // clocked its high byte out. item[23] marks "no entry".
                         8'h06: if (s.k == 0) begin
-                                   if (rx_empty_x) begin n.item = 0; n.tx_next = 0; n.err_rx_udf = 1; end   // rule 5
+                                   if (rx_empty_x) begin n.item = 24'h800000; n.tx_next = 0; end
                                    else begin
                                        n.item = {8'd0, fifo_head(s.sm[sm].rx)};
                                        n.tx_next = fifo_head(s.sm[sm].rx) >> 8;
-                                       n.rx_pop = 1;
                                    end
                                    n.k = 1;
-                               end else begin n.tx_next = s.item[7:0]; n.k = 0; end
+                               end else begin
+                                   if (s.item[23]) n.err_rx_udf = 1;                      // rule 5
+                                   else            n.rx_pop     = 1;
+                                   n.tx_next = s.item[7:0];
+                                   n.k = 0;
+                               end
                         default: ;
                     endcase
             end

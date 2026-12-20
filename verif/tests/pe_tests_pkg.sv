@@ -21,6 +21,7 @@ package pe_tests_pkg;
     `include "t_can_tx.svh"
     `include "t_uart.svh"
     `include "t_spi.svh"
+    `include "t_i2c.svh"
 
     // +TEST=<name>  ->  test object (null if the name is unknown)
     function automatic pe_base_test create(string name, pe_env env);
@@ -36,6 +37,7 @@ package pe_tests_pkg;
             "t_can_tx":        begin t_can_tx        t = new(env); return t; end
             "t_uart":          begin t_uart          t = new(env); return t; end
             "t_spi":           begin t_spi           t = new(env); return t; end
+            "t_i2c":           begin t_i2c           t = new(env); return t; end
             default:           return null;
         endcase
     endfunction

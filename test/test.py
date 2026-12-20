@@ -503,3 +503,29 @@ async def test_uart_rx_end_to_end(dut):
     await uart_send(dut, host, 0x3C)
     await ClockCycles(dut.clk, BIT_CLOCKS)
     assert await host.read_rx(0) == [0x003C]
+
+
+@cocotb.test()
+async def test_read_rx_one_entry_at_a_time(dut):
+    """Rule 34: READ_RX removes an entry only once its high byte has been clocked out.
+    Reading 1 of 2 entries leaves the second in the FIFO and sets no RX underflow;
+    reading an empty FIFO still returns 0 with the underflow bit (rule 5)."""
+    await reset(dut)
+    host = Host(dut)
+    await park_sms(host)
+    I_X = 1
+    for x in (0x15, 0x0A):                             # ISR shifts right: x[4:0] lands in bits 15:11
+        await host.exec(0, SET(S_X, x))
+        await host.exec(0, IN(I_X, 5))
+        await host.exec(0, PUSH(block=0))
+    assert (await host.read_regs(FIFO_STAT, 1))[0] & 0x10, "2 entries in RX FIFO 0"
+
+    assert await host.read_rx(0) == [0xA800]
+    assert (await host.read_regs(FIFO_STAT, 1))[0] & 0x10, "the second entry is still there"
+    assert (await host.read_regs(STATUS, 1))[0] & 0x02 == 0, "no RX underflow after reading 1 of 2"
+    assert await host.read_rx(0) == [0x5000]
+    assert (await host.read_regs(FIFO_STAT, 1))[0] & 0x10 == 0, "RX FIFO 0 now empty"
+    assert (await host.read_regs(STATUS, 1))[0] & 0x02 == 0, "no RX underflow after reading the last entry"
+
+    assert await host.read_rx(0) == [0x0000]           # rule 5: empty FIFO reads 0 ...
+    assert (await host.read_regs(STATUS, 1))[0] & 0x02, "... with the RX underflow bit"

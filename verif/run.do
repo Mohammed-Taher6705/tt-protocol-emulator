@@ -4,6 +4,7 @@
 #   do run.do                      (default test)
 #   do run.do t_load_program       (one test by name)
 #   do run.do all                  (every test in ALL_TESTS, then a summary)
+#   do run.do t_i2c +CLK_MHZ=60    (a second argument is passed to vsim as plusargs)
 #
 # Without the GUI, from PowerShell in verif\:
 #   C:\questasim64_2021.1\win64\vsim.exe -c -do "do run.do t_load_program; quit -f"
@@ -11,8 +12,11 @@
 # ------------------------------------------------------------ settings
 set LIB  pe_lib                 ;# compiled library, rebuilt on every run
 set TOP  tb_top
+set BINDS pe_binds              ;# assertions (tb/pe_sva.sv), a second top level
 set TEST t_host_cmds
 if {$argc > 0} { set TEST $1 }     ;# do run.do <test_name>
+set PLUS {}
+if {$argc > 1} { set PLUS $2 }     ;# do run.do <test_name> "+CLK_MHZ=60 +SB_MAX_ERRORS=50"
 
 # Every test, for 'do run.do all'. Add each new test here.
 set ALL_TESTS {
@@ -27,6 +31,7 @@ set ALL_TESTS {
     t_can_tx
     t_uart
     t_spi
+    t_i2c
 }
 
 # Design files (read only, from the repo)
@@ -46,6 +51,7 @@ set TB {
     tb/pe_if.sv
     tb/pe_probe_if.sv
     tb/pe_tb_pkg.sv
+    tb/pe_sva.sv
     tests/pe_tests_pkg.sv
     tb/tb_top.sv
 }
@@ -78,7 +84,7 @@ if {[lsearch -glob $TB *$TOP.sv] < 0} {
     echo "Compile only: add tb/$TOP.sv to TB to simulate."
 } elseif {$TEST ne "all"} {
     # One test (default t_host_cmds), with waves in the GUI.
-    vsim -lib $LIB -voptargs=+acc -onfinish stop $TOP +TEST=$TEST
+    vsim -lib $LIB -voptargs=+acc -onfinish stop $TOP $BINDS +TEST=$TEST {*}$PLUS
     if {![batch_mode]} {
         add wave -r /$TOP/*
     }
@@ -90,7 +96,7 @@ if {[lsearch -glob $TB *$TOP.sv] < 0} {
     foreach t $ALL_TESTS {
         set log logs/$t.log
         transcript file $log
-        vsim -lib $LIB -onfinish stop $TOP +TEST=$t
+        vsim -lib $LIB -onfinish stop $TOP $BINDS +TEST=$t {*}$PLUS
         run -all
         quit -sim
         transcript file transcript          ;# close logs/<test>.log so it can be read
