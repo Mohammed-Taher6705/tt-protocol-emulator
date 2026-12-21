@@ -5,6 +5,8 @@
 #   do run.do t_load_program       (one test by name)
 #   do run.do all                  (every test in ALL_TESTS, then a summary)
 #   do run.do t_i2c +CLK_MHZ=60    (a second argument is passed to vsim as plusargs)
+#   do run.do t_random +SEED=7     (one random seed; many seeds: do run_random.do)
+#   do run.do compile              (assemble and compile only)
 #
 # Without the GUI, from PowerShell in verif\:
 #   C:\questasim64_2021.1\win64\vsim.exe -c -do "do run.do t_load_program; quit -f"
@@ -32,6 +34,7 @@ set ALL_TESTS {
     t_uart
     t_spi
     t_i2c
+    t_random
 }
 
 # Design files (read only, from the repo)
@@ -82,6 +85,8 @@ vlog -work $LIB -sv -lint +incdir+tb +incdir+tests {*}$TB
 # ------------------------------------------------------------ simulate
 if {[lsearch -glob $TB *$TOP.sv] < 0} {
     echo "Compile only: add tb/$TOP.sv to TB to simulate."
+} elseif {$TEST eq "compile"} {
+    echo "Compiled into $LIB (do run.do compile)."
 } elseif {$TEST ne "all"} {
     # One test (default t_host_cmds), with waves in the GUI.
     vsim -lib $LIB -voptargs=+acc -onfinish stop $TOP $BINDS +TEST=$TEST {*}$PLUS

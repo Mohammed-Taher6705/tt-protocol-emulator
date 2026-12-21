@@ -10,7 +10,7 @@
 // what the chip should show until the next edge (outputs()).
 //
 // Behaviour comes from ISA v1.0: the instruction set, corner-case rules 1-7,
-// behaviour clarifications 8-31, the register map and the host link. The ISA
+// behaviour clarifications 8-36, the register map and the host link. The ISA
 // does not give a few pipeline latencies; the model uses these, all of them
 // one-clock register stages (see LATENCY in the scoreboard summary):
 //   - rst_n: 2-flop synchronizer (released 2 clocks after the pin rises)
@@ -470,6 +470,7 @@ class pe_ref_model;
                 nx.delay_cnt    = delay;
                 nx.pc           = seq_pc;
                 nx.exec_pending = 0;
+                nx.flag_waiting = 0;                                       // rule 35
                 case (op)
                     OP_JMP: begin
                         if (hi == 3'd2) nx.x = c.x - 1;                        // rule 9
@@ -478,7 +479,6 @@ class pe_ref_model;
                         if (hi == 3'd7) nx.timeout = 0;
                     end
                     OP_WAIT: if (timed_out) nx.timeout = 1;
-                    OP_FLAG: nx.flag_waiting = 0;
                     OP_SET: begin
                         if (hi == 3'd1) nx.x = 16'(imm5);
                         if (hi == 3'd2) nx.y = 16'(imm5);
@@ -599,13 +599,10 @@ class pe_ref_model;
         end
 
         // ---- shared flags
-        n.flags = (s.flags | fset) & ~fclr & ~s.host_flag_clr;
+        n.flags = ((s.flags & ~s.host_flag_clr) | fset) & ~fclr;                  // rule 36
 
         // ---- register file
         n.restart = 0; n.tx_clr = 0; n.rx_clr = 0; n.host_flag_clr = 0;
-        if (s.err_tx_ovf) n.sticky[0] = 1;
-        if (s.err_rx_udf) n.sticky[1] = 1;
-        if (irq)          n.sticky[2] = 1;
         if (s.reg_we) begin
             case (s.reg_waddr)
                 8'h00: begin n.ctrl_en = s.reg_wdata[3:0] & exists; n.restart = s.reg_wdata[7:4] & exists; end
@@ -620,6 +617,10 @@ class pe_ref_model;
                             s.reg_wdata & cfg_mask((s.reg_waddr - 8'h20) % 32);
             endcase
         end
+        // sticky STATUS bits after the host's write-1-to-clear: a new event wins (rule 36)
+        if (s.err_tx_ovf) n.sticky[0] = 1;
+        if (s.err_rx_udf) n.sticky[1] = 1;
+        if (irq)          n.sticky[2] = 1;
 
         // ---- pin unit: the highest-numbered SM wins (rule 1)
         for (int k = 0; k < nsm; k++)

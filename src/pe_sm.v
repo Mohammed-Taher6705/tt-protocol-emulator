@@ -518,6 +518,8 @@ module pe_sm #(
                 delay_cnt    <= delay;
                 pc           <= seq_pc;                  // default; overridden below
                 exec_pending <= 1'b0;                    // an injected instruction is used up
+                flag_waiting <= 1'b0;                    // rule 35: any completed instruction ends a
+                                                         // set-and-wait, also one that left it (a jump)
 
                 case (opcode)
                     OP_JMP: begin
@@ -529,10 +531,6 @@ module pe_sm #(
 
                     OP_WAIT: begin
                         if (wait_timed_out) timeout <= 1'b1;
-                    end
-
-                    OP_FLAG: begin
-                        flag_waiting <= 1'b0;
                     end
 
                     OP_SET: begin

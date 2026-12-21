@@ -32,7 +32,7 @@ class t_host_cmds extends pe_base_test;
             if (got[i] !== want[i])
                 pe_error($sformatf("SM1 config byte %0d read back %h, wrote %h", i, got[i], want[i]));
 
-        // program memory, from the assembler (33 words)
+        // program memory, from the assembler (37 words)
         env.host.load_image(env.image("i2c"));
 
         // rule 5: empty RX FIFO

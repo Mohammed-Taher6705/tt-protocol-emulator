@@ -123,11 +123,6 @@
             rx_clr        <= {NSM{1'b0}};
             host_flag_clr <= 4'd0;
 
-            // sticky status bits
-            if (err_tx_overflow)  status_sticky[0] <= 1'b1;
-            if (err_rx_underflow) status_sticky[1] <= 1'b1;
-            if (sm_irq)           status_sticky[2] <= 1'b1;
-
             if (reg_we) begin
                 case (reg_waddr)
                     8'h00: begin
@@ -145,6 +140,12 @@
                     default: ;                                                 // config bytes: g_cfg above
                 endcase
             end
+
+            // sticky status bits, after the write-1-to-clear above: an event in the
+            // same clock as the host's clear is kept (rule 36)
+            if (err_tx_overflow)  status_sticky[0] <= 1'b1;
+            if (err_rx_underflow) status_sticky[1] <= 1'b1;
+            if (sm_irq)           status_sticky[2] <= 1'b1;
         end
     end
     

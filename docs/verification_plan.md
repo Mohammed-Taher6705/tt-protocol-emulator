@@ -46,12 +46,12 @@ Every feature in ISA v1.0 has at least one directed test, and the reference mode
 | F24 | I2C write, read, ACK and NACK, repeated START, clock stretching, stuck-bus timeout | Command-driven program (ISA doc); I2C monitor with standard-mode timing; EEPROM-like target model that can NACK, stretch and hang; t\_i2c passes at 50 MHz and with +CLK\_MHZ=60 | `t_i2c` | 1 |
 | F25 | JTAG IDCODE read and a long DR shift | JTAG target model with a TAP state machine | `t_jtag` | 2 |
 | F26 | CAN frame transmit and receive, with arbitration loss | CAN bus model with a second node | `t_can` | 3 |
-| F27 | Constrained-random instruction streams on 1 to 3 SMs | Random generator; reference model in lockstep | `t_random` | 2 |
+| F27 | Constrained-random instruction streams on 1 to 3 SMs | `t_random`: random legal programs and SM configurations, random host traffic (TX, RX, registers, EXEC, enable/restart, FIFO_CLR, flags) and input-pin noise; reference model in lockstep and assertions A1-A11; generated-instruction and configuration covergroups; `run_random.do` runs many seeds | `t_random` | 2 |
 | F28 | Gate-level: UART, SPI and I2C on the hardened netlist | Same tests on the netlist | `t_gl_*` | 2 |
 
 ## Assertions
 
-These SVA properties live in a separate file bound to the RTL with `bind`, so the design files stay clean. Each one fails the test the moment it fires.
+These SVA properties live in a separate file bound to the RTL with `bind`, so the design files stay clean. Each one fails the test the moment it fires. **Status (December 21):** A1-A11 are in `tb/pe_sva.sv` and run in every test. Under random stimulus they found three RTL bugs (rules 35 and 36 in the ISA doc); A10 uses its own run counter written from the ISA text, not the RTL's.
 
 | ID | Property |
 | --- | --- |
@@ -65,6 +65,7 @@ These SVA properties live in a separate file bound to the RTL with `bind`, so th
 | A8 | After rst\_n, every SM is disabled, every pin's output enable is off, and every FIFO is empty |
 | A9 | Input-only pins are never driven, and writes to them change nothing |
 | A10 | The bit-stuffing unit never outputs more than STUFF\_LEN identical bits in a row |
+| A11 | Illegal state: FLAG set-and-wait "flag already set" only while that FLAG instruction is the one executing (rule 35) |
 
 ## Coverage goals
 

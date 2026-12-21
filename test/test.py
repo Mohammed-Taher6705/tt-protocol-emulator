@@ -529,3 +529,66 @@ async def test_read_rx_one_entry_at_a_time(dut):
 
     assert await host.read_rx(0) == [0x0000]           # rule 5: empty FIFO reads 0 ...
     assert (await host.read_regs(STATUS, 1))[0] & 0x02, "... with the RX underflow bit"
+
+
+@cocotb.test()
+async def test_flag_setwait_restarts_after_host_jmp(dut):
+    """Rule 35: a FLAG set-and-wait that a host-injected JMP leaves is over. The next
+    set-and-wait the SM reaches sets its own flag and waits (before: the SM kept
+    'flag already set' and passed the second one without setting its flag)."""
+    await reset(dut)
+    host = Host(dut)
+    F_SETWAIT = 1
+    await host.write_pmem(0, [FLAG(F_SETWAIT, 0), JMP(J_ALWAYS, 1),     # 0: setwait 0, 1: loop
+                              FLAG(F_SETWAIT, 1), JMP(J_ALWAYS, 3)])    # 2: setwait 1, 3: loop
+    await host.write_regs(CTRL, [0x11])                                 # restart + enable SM0
+    await ClockCycles(dut.clk, 50)
+    assert (await host.read_regs(FLAGS, 1))[0] == 0x01, "word 0 set flag 0 and waits"
+    await host.exec(0, JMP(J_ALWAYS, 2))                                # leave it for word 2
+    await ClockCycles(dut.clk, 50)
+    assert (await host.read_regs(FLAGS, 1))[0] == 0x03, "word 2 set flag 1 (rule 19)"
+    await host.write_regs(FLAGS, [0x02])                                # clear flag 1: word 2 ends
+    await ClockCycles(dut.clk, 50)
+    assert (await host.read_regs(FLAGS, 1))[0] == 0x01, "flag 1 cleared, flag 0 untouched"
+
+
+async def _never_low(dut, clocks):
+    for _ in range(clocks):
+        await RisingEdge(dut.clk)
+        if irq(dut) == 0:
+            return False
+    return True
+
+
+@cocotb.test()
+async def test_status_irq_set_beats_host_clear(dut):
+    """Rule 36: an SM raises its host IRQ on every clock; the host's write-1-to-clear of
+    STATUS[2] lands in the same clock as a new IRQ, which wins: HOST_IRQ never drops."""
+    await reset(dut)
+    host = Host(dut)
+    await host.write_pmem(0, [FLAG(F_SET, 0, irq=1)])                  # 'flag set 0, host', every clock
+    await host.write_regs(0x20, [1, 0, 0, 0, 0])                       # CLKDIV 1, WRAP 0..0
+    await host.write_regs(IRQ_EN, [0x00])                              # HOST_IRQ = STATUS[2] only
+    await host.write_regs(CTRL, [0x11])
+    await ClockCycles(dut.clk, 20)
+    assert irq(dut) == 1
+    clear = cocotb.start_soon(host.write_regs(STATUS, [0x04]))
+    assert await _never_low(dut, 400), "HOST_IRQ dropped: the clear beat a new SM IRQ"
+    await clear
+
+
+@cocotb.test()
+async def test_flag_set_beats_host_clear(dut):
+    """Rule 36: an SM sets flag 0 on every clock; the host's clear lands in the same
+    clock as a set, which wins: flag 0 (and so HOST_IRQ via IRQ_EN[0]) never drops."""
+    await reset(dut)
+    host = Host(dut)
+    await host.write_pmem(0, [FLAG(F_SET, 0)])                         # 'flag set 0', every clock
+    await host.write_regs(0x20, [1, 0, 0, 0, 0])
+    await host.write_regs(IRQ_EN, [0x01])                              # HOST_IRQ = flag 0
+    await host.write_regs(CTRL, [0x11])
+    await ClockCycles(dut.clk, 20)
+    assert irq(dut) == 1
+    clear = cocotb.start_soon(host.write_regs(FLAGS, [0x01]))
+    assert await _never_low(dut, 400), "flag 0 dropped: the host's clear beat the SM's set"
+    await clear

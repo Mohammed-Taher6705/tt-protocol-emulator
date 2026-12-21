@@ -132,7 +132,8 @@ module tt_um_mohammed_taher6705_protoemu (
     end
     always @(posedge clk or negedge rst_n_sync) begin
         if (!rst_n_sync) flags <= 4'd0;
-        else        flags <= (flags | fset) & ~fclr & ~host_flag_clr;
+        else        flags <= ((flags & ~host_flag_clr) | fset) & ~fclr;   // rule 36: an SM's set
+                                                                          // beats the host's clear
     end
 
     // ---------------------------------------------------------------- state machines + FIFOs
