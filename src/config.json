@@ -23,8 +23,15 @@
   "CLOCK_PERIOD": 20,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.05,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+  "//": "0.12: with 0.05 the routed fast corner still had 6 hold paths short by up to 0.035 ns",
+  "//": "(host write data pmem_wdata -> pmem words, TX FIFO pointer -> TX FIFO).",
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.12,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.12,
+
+  "//": "Setup margin for the post-CTS repair (the last timing repair: no post-GRT repair runs).",
+  "//": "Routed wires came out up to 0.13 ns slower than its estimate on SM pc -> pmem read ->",
+  "//": "next pc (slow corner, -0.077 ns with the default 0.05).",
+  "PL_RESIZER_SETUP_SLACK_MARGIN": 0.5,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
