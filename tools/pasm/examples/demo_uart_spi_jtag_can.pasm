@@ -1,7 +1,8 @@
 
 ; Demo 4: UART TX + SPI Mode 0 + JTAG Master + CAN TX
 ; Total: 52 instruction words
-; State machines: 4
+; Programs: 4. The chip has 3 SMs (NUM_SM = 3): any 3 run at once, and the host moves an SM
+; to another program by rewriting its START and WRAP registers, without reloading memory.
 ;
 ; UART TX: 6 words
 ; SPI:     2 words

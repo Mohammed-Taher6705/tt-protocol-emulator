@@ -30,3 +30,6 @@ verif/*.mti
 verif/pasm_out/
 verif/logs/
 transcript
+verif/ucdb/
+verif/reports/
+verif/*.txt

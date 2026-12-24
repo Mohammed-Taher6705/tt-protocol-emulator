@@ -98,6 +98,7 @@ class t_uart extends t_lc_base;
         exp.push_back(U(8'h81, 1'b1));
         exp.push_back(U(8'h3C));
         pe_check #(pe_uart_item)::items("framing error: P14 line", mrx.items, exp);
+        env.cov.uart(115200, mrx.items);
     endtask
 
     // Start both SMs with ctrl, send data through the loop, check both pins,
@@ -126,6 +127,7 @@ class t_uart extends t_lc_base;
         mrx.stop();
         pe_check #(pe_uart_item)::items({what, ": TX pin P12"}, mtx.items, exp);
         pe_check #(pe_uart_item)::items({what, ": RX pin P14"}, mrx.items, exp);
+        env.cov.uart((bit_clocks < 1000.0) ? 115200 : 9600, mrx.items);
 
         check_irq({what, ", RX FIFO not empty"}, 1'b1);
         env.host.read_rx(1, data.size(), rx);

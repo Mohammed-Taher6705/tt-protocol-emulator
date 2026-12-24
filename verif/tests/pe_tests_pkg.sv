@@ -23,6 +23,11 @@ package pe_tests_pkg;
     `include "t_spi.svh"
     `include "t_i2c.svh"
     `include "t_random.svh"
+    `include "t_exec.svh"
+    `include "t_host_link.svh"
+    `include "t_clkdiv.svh"
+    `include "t_multi_sm.svh"
+    `include "t_jtag.svh"
 
     // +TEST=<name>  ->  test object (null if the name is unknown)
     function automatic pe_base_test create(string name, pe_env env);
@@ -40,6 +45,11 @@ package pe_tests_pkg;
             "t_spi":           begin t_spi           t = new(env); return t; end
             "t_i2c":           begin t_i2c           t = new(env); return t; end
             "t_random":        begin t_random        t = new(env); return t; end
+            "t_exec":          begin t_exec          t = new(env); return t; end
+            "t_host_link":     begin t_host_link     t = new(env); return t; end
+            "t_clkdiv":        begin t_clkdiv        t = new(env); return t; end
+            "t_multi_sm":      begin t_multi_sm      t = new(env); return t; end
+            "t_jtag":          begin t_jtag          t = new(env); return t; end
             default:           return null;
         endcase
     endfunction

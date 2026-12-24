@@ -1,4 +1,4 @@
-// t_can_tx.svh - can_tx.pasm sends whole CAN 2.0A frames (F25, with F20 and F21)
+// t_can_tx.svh - can_tx.pasm sends whole CAN 2.0A frames (F26, with F20 and F21)
 //
 // The expected frame comes from the CAN spec (pe_lc_golden::can_frame): SOF,
 // ID, RTR, IDE, r0, DLC, data, CRC-15, all stuffed after 5 identical bits,

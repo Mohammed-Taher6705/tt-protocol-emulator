@@ -18,6 +18,7 @@ package pe_tb_pkg;
     `include "pe_pin_drv.svh"
     `include "pe_lc_golden.svh"
     `include "pe_ref_model.svh"
+    `include "pe_coverage.svh"
     `include "pe_scoreboard.svh"
     `include "pe_env.svh"
     `include "pe_base_test.svh"

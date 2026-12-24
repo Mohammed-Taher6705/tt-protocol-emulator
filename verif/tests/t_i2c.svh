@@ -173,7 +173,10 @@ class t_i2c extends t_lc_base;
         if (n_stretched != 2 || held_clocks < 200)
             pe_error($sformatf("5. stretched %0d time(s), SCL held only by the target for %0d clocks; expected 2, 200+",
                                n_stretched, held_clocks));
-        else $display("[%t] 5. target held SCL low alone for %0d clocks in 2 stretches", $realtime, held_clocks);
+        else begin
+            $display("[%t] 5. target held SCL low alone for %0d clocks in 2 stretches", $realtime, held_clocks);
+            env.cov.i2c_event(8);                                // clock stretch
+        end
         stretch_wbit = -1;  stretch_rbit = -1;
         check_clean("5. after reading the byte");
 
@@ -184,6 +187,7 @@ class t_i2c extends t_lc_base;
         hang_clocks = 3000;
         send('{c_start(10'd20), c_w(8'hA0), c_w(8'h00)});
         recover(8'h02);
+        env.cov.i2c_event(9);                                    // stuck-bus timeout
         exp.delete();
         exp.push_back(I(TGT_ADDR, 0, 1, {}, {}, 1));
         end_part(exp);
@@ -234,6 +238,7 @@ class t_i2c extends t_lc_base;
         clocks(3 * BIT_CLK);                                 // nothing more may follow
         got = mon.items[n0:$];
         pe_check #(pe_i2c_item)::items("bus", got, exp);
+        env.cov.i2c_items(got);
         if (mon.n_zero_hold != zh0)
             pe_error($sformatf("SDA changed in the same clock as SCL fell %0d time(s)", mon.n_zero_hold - zh0));
         if (env.vif.mon_cb.pins[SCL] !== 1'b1 || env.vif.mon_cb.pins[SDA] !== 1'b1)

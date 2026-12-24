@@ -19,7 +19,9 @@
 // Legal means: only encodings the ISA defines (reserved fields 0, no MOV op 11,
 // FLAG mode 11, SET destinations 5-7, IN sources 6-7), WAIT pin indexes
 // 0-18 and flag indexes 0-3. OUT EXEC and MOV EXEC are left out (they would
-// run data words as instructions); host EXEC is in, with legal instructions.
+// run data words as instructions; t_exec covers them); host EXEC is in, with
+// legal instructions. JMP_PIN is sometimes 19-31 (reads 0). About half the SMs
+// get the line-coding unit switched on at the start of a round.
 //
 // Plusargs: +SEED=<n> (default: from -sv_seed), +ROUNDS=<n> (default 4),
 //           +ROUND_CLOCKS=<n> (default 30000), +RAND_VERBOSE (print programs)
@@ -63,7 +65,11 @@ class pe_rand_instr;
                         w_tmo dist {1 := 3, 0 := 1};
                         (w_src inside {0, 1}) -> w_idx <= 18;
                         (w_src == 2) -> w_idx < 4; }
-    constraint c_cnt  { cnt dist {[1:16] :/ 95, 0 :/ 3, [17:31] :/ 2}; }
+    // 'in pins, 1' and 'out pins, 1' feed the line-coding unit: make them common
+    constraint c_cnt  { if (op inside {OP_IN, OP_OUT} && hi == 3'd0)
+                            cnt dist {1 :/ 35, [2:16] :/ 60, 0 :/ 3, [17:31] :/ 2};
+                        else
+                            cnt dist {[1:16] :/ 95, 0 :/ 3, [17:31] :/ 2}; }
     constraint c_in   { (op == OP_IN)  -> hi <= 5; }
     constraint c_out  { (op == OP_OUT) -> hi dist {0 := 4, 1 := 2, 2 := 2, 3 := 2, 4 := 1, 5 := 1, 6 := 2}; }
     constraint c_mov  { (op == OP_MOV) -> hi dist {0 := 3, 1 := 3, 2 := 3, 4 := 1, 5 := 2, 6 := 2, 7 := 1};
@@ -141,7 +147,8 @@ class pe_rand_sm_cfg;
 
     constraint c_div   { clkdiv_int dist {1 := 4, [2:4] := 4, [5:16] := 1};
                          clkdiv_frac dist {0 := 3, [1:255] := 1}; }
-    constraint c_pins  { set_base <= 18; out_base <= 18; in_base <= 18; jmp_pin <= 18; sideset_base <= 18;
+    constraint c_pins  { set_base <= 18; out_base <= 18; in_base <= 18; sideset_base <= 18;
+                         jmp_pin dist {[0:18] :/ 95, [19:31] :/ 5};           // past P18 reads 0
                          set_count <= 5;
                          out_count dist {[1:8] := 6, [9:16] := 1, 0 := 1};
                          sideset_count <= 2; }
@@ -235,6 +242,7 @@ class t_random extends t_lc_base;
         bit [16:0] words[$];
         bit [3:0]  act;
         int        cuts[$];
+        int        ord[4];
 
         n_act = $urandom_range(1, env.sb.model.nsm);
         act   = 4'((1 << n_act) - 1);
@@ -244,9 +252,16 @@ class t_random extends t_lc_base;
         for (int k = 1; k < n_act; k++)
             cuts.push_back($urandom_range(cuts[k-1] + 4, 64 - 4 * (n_act - k)));
         cuts.push_back(64);
+        // pieces in a random SM order, so SM0's program does not always start
+        // at word 0 (its WRAP_BOT and START bits toggle too)
+        for (int k = 0; k < n_act; k++) ord[k] = k;
+        for (int k = n_act - 1; k > 0; k--) begin
+            int j = $urandom_range(0, k), tmp = ord[k];
+            ord[k] = ord[j];  ord[j] = tmp;
+        end
         for (int k = 0; k < n_act; k++) begin
-            lo[k]  = 6'(cuts[k]);
-            top[k] = 6'(cuts[k+1] - 1);
+            lo[ord[k]]  = 6'(cuts[k]);
+            top[ord[k]] = 6'(cuts[k+1] - 1);
         end
 
         // configurations first (the side-set width shapes the instructions)
@@ -269,6 +284,11 @@ class t_random extends t_lc_base;
         env.host.write_reg(8'h05, 8'($urandom_range(0, 3) == 0 ? $urandom : 0));   // PIN_OD
         env.host.write_reg(8'h04, 8'($urandom));                                     // IRQ_EN
         foreach (visited[k, a]) visited[k][a] = 0;
+
+        // line-coding unit on for about half the SMs, so 'out pins, 1' and
+        // 'in pins, 1' go through stuffing and the CRC (a restart keeps it)
+        for (int k = 0; k < n_act; k++)
+            if ($urandom_range(0, 1)) env.host.exec(k, set_lc(5'($urandom_range(0, 7))));
 
         $display("[%t] ---- round %0d: %0d SM(s), regions %s", $realtime, r, n_act, regions());
         env.host.write_reg(8'h00, {act, act});                // restart + enable (rule 32)

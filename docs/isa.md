@@ -4,7 +4,7 @@ The proposal is a PIO-style engine: 3 state machines (NUM\_SM parameter; 4 did n
 
 ## Block diagram
 
-&#91;embedded content: block diagram · host link, 4 SMs, pin unit\]
+&#91;embedded content: block diagram · host link, 3 SMs, pin unit\]
 
 The host link writes program memory and the register file; each SM fetches its own instructions from the shared memory and drives the pins through one pin unit, which settles conflicts by the corner-case rules. The host's own pins (ui\_in\[2:0\], uo\_out\[7:6\]) bypass the pin unit.
 

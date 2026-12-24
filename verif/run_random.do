@@ -8,6 +8,7 @@
 #   & "C:\questasim64_2021.1\win64\vsim.exe" -c -do "do run_random.do 200; quit -f"
 # Each seed's transcript goes to logs/random/seed_<n>.log. Rerun a failing
 # seed with waves: do run.do t_random +SEED=<n>
+# With coverage (cover.do sets COVER = 1) each seed saves ucdb/random/seed_<n>.ucdb.
 set N     20
 set FIRST 1
 set EXTRA {}
@@ -23,8 +24,9 @@ set n_pass 0
 for {set s $FIRST} {$s < $FIRST + $N} {incr s} {
     set log logs/random/seed_$s.log
     transcript file $log
-    vsim -lib pe_lib -onfinish stop -sv_seed $s tb_top pe_binds +TEST=t_random +SEED=$s {*}$EXTRA
+    vsim -lib pe_lib -onfinish stop {*}$VCOV -sv_seed $s tb_top pe_binds +TEST=t_random +SEED=$s {*}$EXTRA
     run -all
+    if {$COVER} { file mkdir ucdb/random; coverage save ucdb/random/seed_$s.ucdb }
     quit -sim
     transcript file transcript
 

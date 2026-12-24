@@ -14,11 +14,15 @@
 //
 // Plusargs: +NO_SB turns the scoreboard off, +SB_PINS_ONLY skips the internal
 // state, +SB_MAX_ERRORS=<n> changes the report limit (default 5).
+// After the checks of each clock it samples the functional coverage
+// (pe_coverage) from the model. A mismatch fails the test, so in a passing
+// run every bin hit is behaviour the chip matched.
 
 class pe_scoreboard;
     virtual pe_if       vif;
     virtual pe_probe_if pvif;                 // set by tb_top; null or not valid: pins only
     pe_ref_model        model;
+    pe_coverage         cov;                  // functional coverage, sampled from the model
 
     bit          enabled     = 1;
     bit          check_state = 1;
@@ -30,6 +34,7 @@ class pe_scoreboard;
     function new(virtual pe_if vif, int nsm);
         this.vif   = vif;
         this.model = new(nsm);
+        this.cov   = new(this.model);
         if ($test$plusargs("NO_SB"))        enabled     = 0;
         if ($test$plusargs("SB_PINS_ONLY")) check_state = 0;
         void'($value$plusargs("SB_MAX_ERRORS=%d", max_errors));
@@ -59,6 +64,7 @@ class pe_scoreboard;
 
             if (rst_n !== 1'b1) begin                 // reset: chip and model both clear
                 model.step(0, ui_in, uio_in);
+                cov.sample();
                 continue;
             end
 
@@ -69,6 +75,7 @@ class pe_scoreboard;
             if (probes_ok()) compare_state();
             if (!enabled) return;
             model.step(1, ui_in, uio_in);
+            cov.sample();                             // after the checks: only matched behaviour counts
         end
     endtask
 
@@ -130,6 +137,8 @@ class pe_scoreboard;
     endfunction
 
     function void report();
+        cov.finish();
+        cov.report();
         if (!enabled && n_errors == 0)
             $display("[%t] scoreboard: off", $realtime);
         else

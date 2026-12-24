@@ -102,6 +102,7 @@ class t_spi extends pe_base_test;
             $display("[%t] %s: RX FIFO %s", $realtime, what,
                      too_fast ? "is the target's bytes one bit late, as rule 33 says"
                               : "= the target's bytes");
+        env.cov.spi(mode, div_int);
     endtask
 
     // Target, modes 0 and 3: next bit on MISO after each falling SCK edge, MSB

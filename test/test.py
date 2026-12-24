@@ -3,8 +3,10 @@
 """Chip-level cocotb test (runs in GitHub Actions, RTL and gate level).
 
 Everything goes through the real pins: the host SPI link on ui_in[2:0] /
-uo_out[7] loads a UART TX program, configures SM0, sends 'A', and the test
-decodes the UART frame on uo_out[4] (P12).
+uo_out[7] loads programs, configures the SMs and moves data. The protocol tests
+(UART TX and RX, SPI modes 0 and 3, I2C, JTAG) check the chip against target
+models in Python; the rest check host-link and register corner cases. In CI the
+gl_test job runs the same tests on the hardened netlist.
 """
 import cocotb
 from cocotb.clock import Clock
@@ -592,3 +594,338 @@ async def test_flag_set_beats_host_clear(dut):
     clear = cocotb.start_soon(host.write_regs(FLAGS, [0x01]))
     assert await _never_low(dut, 400), "flag 0 dropped: the host's clear beat the SM's set"
     await clear
+
+
+# ---------------------------------------------------------------- protocol programs on the chip
+# SPI (F23), JTAG (F25) and I2C (F24) as the verification plan's sign-off asks: the
+# protocol tests also pass in the cocotb flow, so in gl_test they run on the
+# hardened netlist too. Program words are the assembler's output (tools/pasm) for
+# the files in tools/pasm/examples; each test drives a target model in Python.
+
+SPI_MODE0 = [0x06101, 0x05101]                                        # spi_mode0.pasm
+SPI_MODE3 = [0x090A0, 0x0F027, 0x06101, 0x05001, 0x01042]             # spi_mode3.pasm
+JTAG_PROG = [0x080A0, 0x0A026, 0x0A0A3, 0x080A0, 0x06102, 0x05101, 0x00044, 0x08020]   # jtag.pasm
+I2C_PROG = [0x090A0, 0x070A6, 0x0E801, 0x0704A, 0x0F901, 0x0F900, 0x080A0, 0x060A6,
+            0x0E027, 0x06801, 0x0B142, 0x03886, 0x00049, 0x0E801, 0x0B142, 0x13686,
+            0x110E3, 0x110A1, 0x00006, 0x0E001, 0x0E727, 0x0B142, 0x03586, 0x05201,
+            0x00955, 0x06801, 0x0B142, 0x03886, 0x00006, 0x0E900, 0x03986, 0x0F901,
+            0x01000, 0x0C060, 0x00006, 0x0C061, 0x00006]                # i2c.pasm (37 words)
+I2C_LABEL = {"restart": 2, "start": 3, "write": 8, "read": 19, "stop": 29}
+
+
+def cfg_block(clkdiv=1, frac=0, wrap_bot=0, wrap_top=63, start=0, set_base=0, set_count=0,
+              out_base=0, out_count=0, in_base=0, jmp_pin=0, ss_base=0, ss_count=0,
+              out_msb=0, in_msb=0, autopull=0, autopush=0, pull_th=0, push_th=0):
+    """SM config bytes 0-16 (ISA register map)."""
+    return [clkdiv & 0xFF, clkdiv >> 8, frac, wrap_bot, wrap_top, start, set_base, set_count,
+            out_base, out_count, in_base, jmp_pin, ss_base, ss_count,
+            (autopush << 3) | (autopull << 2) | (in_msb << 1) | out_msb, pull_th, push_th]
+
+
+def pin(sig, i):
+    """Bit i of a bus as 0/1; X or Z reads 0 (gate level before the pads settle)."""
+    s = str(sig.value)
+    return 1 if s[len(s) - 1 - i] == "1" else 0
+
+
+class Uio:
+    """The testbench side of uio_in: each target sets its own input bits."""
+
+    def __init__(self, dut):
+        self.dut, self.v = dut, 0
+        dut.uio_in.value = 0
+
+    def set(self, i, b):
+        self.v = (self.v | (1 << i)) if b else (self.v & ~(1 << i))
+        self.dut.uio_in.value = self.v
+
+
+async def wait_rx(host, sm=0, tries=200):
+    for _ in range(tries):
+        if (await host.read_regs(FIFO_STAT, 1))[0] & (0x10 << sm):
+            return
+    raise AssertionError(f"RX FIFO {sm} stayed empty")
+
+
+@cocotb.test()
+async def test_spi_modes_0_and_3(dut):
+    """F23: spi_mode0 and spi_mode3 on P1 (MOSI), P2 (MISO), P3 (SCK) at SCK = f_clk / 16.
+    A Python SPI target shifts its own bytes out on MISO (next bit after each falling SCK
+    edge) and records MOSI on each rising edge. RX FIFO = the target's bytes, the target
+    got the host's bytes."""
+    tx_bytes, rx_bytes = [0xA5, 0x3C, 0xF0, 0x0F], [0x5A, 0xC3, 0x81, 0x7E]
+    for mode, prog in ((0, SPI_MODE0), (3, SPI_MODE3)):
+        await reset(dut)
+        host, uio = Host(dut), Uio(dut)
+        await host.write_pmem(0, prog)
+        await host.write_regs(0x20, cfg_block(clkdiv=4, wrap_top=len(prog) - 1, set_base=1, set_count=3,
+                                              out_base=1, out_count=1, in_base=2, ss_base=3, ss_count=1,
+                                              out_msb=1, in_msb=1, autopull=int(mode == 0), autopush=1,
+                                              pull_th=8, push_th=8))
+        await host.exec(0, 0xF085 if mode == 3 else 0xE085)          # set pindirs 0b101 (side = idle SCK)
+        await ClockCycles(dut.clk, 5)
+        assert pin(dut.uio_oe, 1) == 1 and pin(dut.uio_oe, 3) == 1 and pin(dut.uio_oe, 2) == 0
+        assert pin(dut.uio_out, 3) == int(mode == 3), "SCK not at its idle level"
+
+        miso_bits = [(b >> (7 - i)) & 1 for b in rx_bytes for i in range(8)]
+        mosi_bits = []
+        uio.set(2, miso_bits[0] if mode == 0 else 1)                  # mode 0: bit 0 before the first edge
+        sent = 1 if mode == 0 else 0
+
+        async def target():
+            nonlocal sent
+            sck_last = pin(dut.uio_out, 3)
+            while len(mosi_bits) < 32:
+                await FallingEdge(dut.clk)
+                sck = pin(dut.uio_out, 3)
+                if sck and not sck_last:
+                    mosi_bits.append(pin(dut.uio_out, 1))
+                if not sck and sck_last and sent < 32:
+                    uio.set(2, miso_bits[sent])
+                    sent += 1
+                sck_last = sck
+        t = cocotb.start_soon(target())
+        await host.write_tx(0, [b << 8 for b in tx_bytes])            # MSB first: left-aligned
+        await host.write_regs(CTRL, [0x11])
+        await t
+        await ClockCycles(dut.clk, 100)
+        got_mosi = [int("".join(map(str, mosi_bits[8*i:8*i+8])), 2) for i in range(4)]
+        assert got_mosi == tx_bytes, f"mode {mode}: target got {[hex(b) for b in got_mosi]}"
+        rx = await host.read_rx(0, 4)
+        assert rx == rx_bytes, f"mode {mode}: RX FIFO {[hex(v) for v in rx]}, target sent {[hex(b) for b in rx_bytes]}"
+
+
+class Tap:
+    """IEEE 1149.1 TAP target: 4-bit IR (capture 0001), IDCODE (0010, after reset), BYPASS (1111)."""
+    IDCODE, I_IDCODE, I_BYPASS = 0x1BADC0DF, 0b0010, 0b1111
+    NEXT = {"TLR": ("RTI", "TLR"), "RTI": ("RTI", "SELDR"), "SELDR": ("CAPDR", "SELIR"),
+            "CAPDR": ("SHDR", "EX1DR"), "SHDR": ("SHDR", "EX1DR"), "EX1DR": ("PAUSEDR", "UPDDR"),
+            "PAUSEDR": ("PAUSEDR", "EX2DR"), "EX2DR": ("SHDR", "UPDDR"), "UPDDR": ("RTI", "SELDR"),
+            "SELIR": ("CAPIR", "TLR"), "CAPIR": ("SHIR", "EX1IR"), "SHIR": ("SHIR", "EX1IR"),
+            "EX1IR": ("PAUSEIR", "UPDIR"), "PAUSEIR": ("PAUSEIR", "EX2IR"), "EX2IR": ("SHIR", "UPDIR"),
+            "UPDIR": ("RTI", "SELDR")}
+
+    def __init__(self):
+        self.st, self.ir, self.instr, self.dr, self.tdo = "TLR", 0, self.I_IDCODE, 0, 0
+        self.seen, self.tdo_at_rise = set(), []
+
+    def rising(self, tms, tdi):
+        self.tdo_at_rise.append(self.tdo)
+        self.seen.add(self.st)
+        s = self.st
+        if s == "TLR":
+            self.instr = self.I_IDCODE
+        elif s == "CAPDR":
+            self.dr = self.IDCODE if self.instr == self.I_IDCODE else 0
+        elif s == "SHDR":
+            self.dr = ((tdi << 31) | (self.dr >> 1)) if self.instr == self.I_IDCODE else tdi
+        elif s == "CAPIR":
+            self.ir = 0b0001
+        elif s == "SHIR":
+            self.ir = (tdi << 3) | (self.ir >> 1)
+        elif s == "UPDIR":
+            self.instr = self.ir
+        self.st = self.NEXT[s][tms]
+
+    def falling(self):
+        self.tdo = (self.dr & 1) if self.st == "SHDR" else (self.ir & 1) if self.st == "SHIR" else 0
+
+
+@cocotb.test()
+async def test_jtag_idcode_and_bypass(dut):
+    """F25: jtag.pasm (TCK P8, TMS P9, TDI P10, TDO P5; CLKDIV 2) against a Python TAP.
+    TAP reset, IDCODE read (32 bits), IR scan of BYPASS (TDO = capture 0001), 16 bits
+    through BYPASS (TDO = TDI one clock late). Every TDO sample = what the TAP drove."""
+    await reset(dut)
+    host, uio, tap = Host(dut), Uio(dut), Tap()
+    await host.write_pmem(0, JTAG_PROG)
+    await host.write_regs(0x20, cfg_block(clkdiv=2, wrap_top=7, out_base=9, out_count=2, in_base=5,
+                                          ss_base=8, ss_count=1))
+    done = False
+
+    async def target():
+        tck_last = 0
+        while not done:
+            await FallingEdge(dut.clk)
+            tck = (pin(dut.uo_out, 0))
+            if tck and not tck_last:
+                tap.rising(pin(dut.uo_out, 1), pin(dut.uo_out, 2))
+            if not tck and tck_last:
+                tap.falling()
+                uio.set(5, tap.tdo)
+            tck_last = tck
+    t = cocotb.start_soon(target())
+    await host.write_regs(CTRL, [0x11])
+
+    clocks = []                                                        # (tms, tdi) per TCK clock
+    clocks += [(1, 0)] * 5 + [(0, 0)]                                  # TAP reset, Run-Test/Idle
+    clocks += [(1, 0), (0, 0), (0, 0)]                                 # Select-DR, Capture-DR, Shift-DR
+    i_id = len(clocks)
+    clocks += [(int(b == 31), 0) for b in range(32)] + [(1, 0), (0, 0)]   # IDCODE, Update-DR, RTI
+    clocks += [(1, 0), (1, 0), (0, 0), (0, 0)]                         # Select-DR, Select-IR, Capture-IR, Shift-IR
+    i_ir = len(clocks)
+    clocks += [(int(b == 3), 1) for b in range(4)] + [(1, 0), (0, 0)]  # IR = 1111 (BYPASS), Update-IR, RTI
+    clocks += [(1, 0), (0, 0), (0, 0)]
+    i_by = len(clocks)
+    pattern = [1, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 1]
+    clocks += [(int(b == 15), pattern[b]) for b in range(16)] + [(1, 0), (0, 0)]
+    clocks += [(1, 0)] * 5                                             # back to Test-Logic-Reset
+
+    got = []
+    for i in range(0, len(clocks), 8):
+        chunk = clocks[i:i+8]
+        pairs = sum(((tdi << 1) | tms) << (2 * j) for j, (tms, tdi) in enumerate(chunk))
+        await host.write_tx(0, [len(chunk) - 1, pairs])
+        await wait_rx(host)
+        w = (await host.read_rx(0))[0]
+        got += [(w >> (16 - len(chunk) + j)) & 1 for j in range(len(chunk))]
+    done = True
+    await t
+
+    assert got == tap.tdo_at_rise, "a TDO sample differs from what the TAP drove"
+    idcode = sum(got[i_id + b] << b for b in range(32))
+    assert idcode == Tap.IDCODE, f"IDCODE {idcode:#010x}"
+    assert got[i_ir:i_ir+4] == [1, 0, 0, 0], f"IR capture shifted out {got[i_ir:i_ir+4]}"
+    assert got[i_by:i_by+16] == [0] + pattern[:15], "BYPASS: TDO is not TDI one clock late"
+    assert tap.st == "TLR"
+
+
+@cocotb.test()
+async def test_i2c_write_read_nack(dut):
+    """F24: i2c.pasm (SCL P6 by side-set, SDA P7, both open-drain) against a Python
+    EEPROM-like target at 0x50 with pull-ups. Write pointer 0x10 + 5A C3; register read
+    with repeated START (5A, C3, ACK then NACK); an address nobody answers gives NACK:
+    flag 0 with HOST_IRQ, then the host flushes, clears and sends STOP."""
+    await reset(dut)
+    host, uio = Host(dut), Uio(dut)
+    await host.write_pmem(0, I2C_PROG)
+    await host.write_regs(0x20, cfg_block(clkdiv=4, wrap_top=36, set_base=7, set_count=1, out_base=7,
+                                          out_count=1, in_base=7, jmp_pin=7, ss_base=6, ss_count=1,
+                                          out_msb=1, in_msb=1, autopush=1, push_th=8))
+    await host.exec(0, 0xF001)                                         # set pins, 1 side 1: both released
+    await host.write_regs(PIN_OD, [0xC0])
+    await host.write_regs(IRQ_EN, [0x01])
+
+    mem = {}
+    tgt = {"sda_low": 0, "mode": "idle", "bit": 0, "byte": 0, "ack": False, "ptr": None, "rbyte": 0,
+           "first": True, "events": []}
+    done = False
+
+    def bus():
+        scl = 0 if (pin(dut.uio_oe, 6) and not pin(dut.uio_out, 6)) else 1
+        sda = 0 if ((pin(dut.uio_oe, 7) and not pin(dut.uio_out, 7)) or tgt["sda_low"]) else 1
+        return scl, sda
+
+    async def target():
+        scl_l, sda_l = 1, 1
+        while not done:
+            await FallingEdge(dut.clk)
+            scl, sda = bus()
+            uio.set(6, scl)
+            uio.set(7, sda)
+            g = tgt
+            if scl and scl_l and sda_l and not sda:                    # START / repeated START
+                g.update(mode="addr", bit=0, byte=0, ack=False, sda_low=0)
+                g["events"].append("S")
+            elif scl and scl_l and not sda_l and sda:                  # STOP
+                g.update(mode="idle", sda_low=0)
+                g["events"].append("P")
+            elif scl and not scl_l:                                    # rising: sample
+                if g["mode"] in ("addr", "write") and not g["ack"]:
+                    g["byte"] = (g["byte"] << 1) | sda
+                    g["bit"] += 1
+                elif g["mode"] == "read" and g["ack"]:
+                    g["events"].append("A" if sda == 0 else "N")
+            elif not scl and scl_l:                                    # falling: drive
+                if g["mode"] in ("addr", "write"):
+                    if not g["ack"] and g["bit"] == 8:
+                        b, g["ack"] = g["byte"], True
+                        if g["mode"] == "addr":
+                            ok = (b >> 1) == 0x50
+                            g["rw"], g["sda_low"] = b & 1, int(ok)
+                            if not ok:
+                                g["mode"] = "idle"
+                        else:
+                            if g["first"]:
+                                g["ptr"], g["first"] = b, False
+                            else:
+                                mem[g["ptr"]] = b
+                                g["ptr"] += 1
+                            g["sda_low"] = 1
+                    elif g["ack"]:
+                        g.update(ack=False, bit=0, byte=0, sda_low=0)
+                        if g["mode"] == "addr":
+                            if g["rw"]:
+                                g["mode"], g["rbit"] = "read", 0
+                                g["rbyte"] = mem.get(g["ptr"], 0xFF)
+                                g["ptr"] += 1
+                                g["sda_low"] = int(not (g["rbyte"] >> 7) & 1)
+                            else:
+                                g["mode"], g["first"] = "write", True
+                elif g["mode"] == "read":
+                    if g["ack"]:                                       # after the controller's ACK/NACK
+                        g["ack"] = False
+                        if g["events"][-1] == "A":
+                            g["rbyte"], g["rbit"] = mem.get(g["ptr"], 0xFF), 0
+                            g["ptr"] += 1
+                            g["sda_low"] = int(not (g["rbyte"] >> 7) & 1)
+                        else:
+                            g["mode"], g["sda_low"] = "idle", 0
+                    else:
+                        g["rbit"] += 1
+                        if g["rbit"] < 8:
+                            g["sda_low"] = int(not (g["rbyte"] >> (7 - g["rbit"])) & 1)
+                        else:
+                            g["sda_low"], g["ack"] = 0, True
+            scl_l, sda_l = scl, sda
+    t = cocotb.start_soon(target())
+
+    tmo = 200
+    START = (I2C_LABEL["start"] << 10) | tmo
+    RESTART = (I2C_LABEL["restart"] << 10) | tmo
+    W = lambda b: (I2C_LABEL["write"] << 10) | (b << 2)
+    R = lambda nack: (I2C_LABEL["read"] << 10) | (nack << 9)
+    STOP = I2C_LABEL["stop"] << 10
+
+    async def send(words):
+        for w in words:
+            while (await host.read_regs(FIFO_STAT, 1))[0] & 0x01:     # TX FIFO 0 full
+                pass
+            await host.write_tx(0, [w])
+
+    await host.write_regs(CTRL, [0x11])
+    # 1. write: pointer 0x10, then 5A C3
+    await send([START, W(0xA0), W(0x10), W(0x5A), W(0xC3), STOP])
+    for _ in range(400):
+        if tgt["events"][-1:] == ["P"]:
+            break
+        await ClockCycles(dut.clk, 100)
+    assert mem == {0x10: 0x5A, 0x11: 0xC3}, f"target memory {mem}"
+    # 2. register read: pointer 0x10, repeated START, read with ACK then NACK
+    await send([START, W(0xA0), W(0x10), RESTART, W(0xA1), R(0), R(1), STOP])
+    await wait_rx(host)
+    for _ in range(400):
+        if (await host.read_regs(FIFO_STAT, 1))[0] & 0x10 and tgt["events"][-1:] == ["P"]:
+            break
+        await ClockCycles(dut.clk, 100)
+    rx = await host.read_rx(0, 2)
+    assert rx == [0x5A, 0xC3], f"read {[hex(v) for v in rx]}"
+    assert tgt["events"][-5:] == ["S", "S", "A", "N", "P"], f"bus events {tgt['events'][-5:]}"   # START, RESTART, ACK, NACK, STOP
+    # 3. address 0x23: nobody answers -> NACK, flag 0 with HOST_IRQ
+    await send([START, W(0x46), W(0x00), STOP])
+    for _ in range(400):
+        if (await host.read_regs(FLAGS, 1))[0]:
+            break
+    assert (await host.read_regs(FLAGS, 1))[0] == 0x01, "no NACK flag"
+    assert irq(dut) == 1, "NACK did not raise HOST_IRQ"
+    await host.write_regs(FIFO_CLR, [0x01])
+    await host.write_regs(STATUS, [0x04])
+    await host.write_regs(FLAGS, [0x01])
+    await send([STOP])
+    for _ in range(400):
+        if tgt["events"][-1:] == ["P"]:
+            break
+        await ClockCycles(dut.clk, 100)
+    assert tgt["events"][-1] == "P", "no STOP after the NACK"
+    done = True
+    await t

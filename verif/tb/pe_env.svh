@@ -8,6 +8,7 @@ class pe_env;
     pe_rst_driver  rst;
     pe_host_driver host;
     pe_scoreboard  sb;
+    pe_coverage    cov;                         // = sb.cov; the protocol tests sample cg_proto here
     string         pasm_dir = "pasm_out";      // written by run.do, relative to verif
 
     function new(virtual pe_if vif, int nsm = 3);
@@ -15,6 +16,7 @@ class pe_env;
         rst  = new(vif);
         host = new(vif);
         sb   = new(vif, nsm);
+        cov  = sb.cov;
         void'($value$plusargs("PASM_DIR=%s", pasm_dir));
         void'($value$plusargs("SCK_HALF=%d", host.sck_half));
     endfunction

@@ -7,6 +7,7 @@
 #   do run.do t_i2c +CLK_MHZ=60    (a second argument is passed to vsim as plusargs)
 #   do run.do t_random +SEED=7     (one random seed; many seeds: do run_random.do)
 #   do run.do compile              (assemble and compile only)
+#   do cover.do                    (all tests + 200 seeds with coverage, merged report)
 #
 # Without the GUI, from PowerShell in verif\:
 #   C:\questasim64_2021.1\win64\vsim.exe -c -do "do run.do t_load_program; quit -f"
@@ -19,6 +20,14 @@ set TEST t_host_cmds
 if {$argc > 0} { set TEST $1 }     ;# do run.do <test_name>
 set PLUS {}
 if {$argc > 1} { set PLUS $2 }     ;# do run.do <test_name> "+CLK_MHZ=60 +SB_MAX_ERRORS=50"
+
+# Code coverage: cover.do sets COVER to 1. Then the RTL (not the testbench) is
+# compiled with statement, branch, condition, expression, FSM and toggle
+# coverage, and every run saves ucdb/<test>.ucdb. Functional coverage
+# (tb/pe_coverage.svh) is collected in every run either way.
+if {![info exists COVER]} { set COVER 0 }
+set VCOV {}
+if {$COVER} { set VCOV -coverage; file mkdir ucdb }
 
 # Every test, for 'do run.do all'. Add each new test here.
 set ALL_TESTS {
@@ -35,6 +44,11 @@ set ALL_TESTS {
     t_spi
     t_i2c
     t_random
+    t_exec
+    t_host_link
+    t_clkdiv
+    t_multi_sm
+    t_jtag
 }
 
 # Design files (read only, from the repo)
@@ -79,7 +93,11 @@ foreach src [concat [glob ../tools/pasm/examples/*.pasm] [glob progs/*.pasm]] {
 echo "assembled [llength [glob $PASM_OUT/*]] examples into $PASM_OUT"
 
 # ------------------------------------------------------------ compile
-vlog -work $LIB -lint {*}$RTL
+if {$COVER} {
+    vlog -work $LIB -lint +cover=bcesft {*}$RTL
+} else {
+    vlog -work $LIB -lint {*}$RTL
+}
 vlog -work $LIB -sv -lint +incdir+tb +incdir+tests {*}$TB
 
 # ------------------------------------------------------------ simulate
@@ -89,11 +107,12 @@ if {[lsearch -glob $TB *$TOP.sv] < 0} {
     echo "Compiled into $LIB (do run.do compile)."
 } elseif {$TEST ne "all"} {
     # One test (default t_host_cmds), with waves in the GUI.
-    vsim -lib $LIB -voptargs=+acc -onfinish stop $TOP $BINDS +TEST=$TEST {*}$PLUS
+    vsim -lib $LIB -voptargs=+acc -onfinish stop {*}$VCOV $TOP $BINDS +TEST=$TEST {*}$PLUS
     if {![batch_mode]} {
         add wave -r /$TOP/*
     }
     run -all
+    if {$COVER} { coverage save ucdb/$TEST.ucdb }
 } else {
     # Every test; each transcript goes to logs/<test>.log, then a summary.
     file mkdir logs
@@ -101,8 +120,9 @@ if {[lsearch -glob $TB *$TOP.sv] < 0} {
     foreach t $ALL_TESTS {
         set log logs/$t.log
         transcript file $log
-        vsim -lib $LIB -onfinish stop $TOP $BINDS +TEST=$t {*}$PLUS
+        vsim -lib $LIB -onfinish stop {*}$VCOV $TOP $BINDS +TEST=$t {*}$PLUS
         run -all
+        if {$COVER} { coverage save ucdb/$t.ucdb }
         quit -sim
         transcript file transcript          ;# close logs/<test>.log so it can be read
 

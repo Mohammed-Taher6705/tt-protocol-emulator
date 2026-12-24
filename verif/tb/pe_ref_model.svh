@@ -100,6 +100,46 @@ class pe_ref_model;
     chip_t     s;
     bit [16:0] pmem[64];
 
+    // ------------------------------------------------------------ observation (coverage only)
+    // step() records here what happened in the clock it just modelled, for
+    // pe_coverage. Nothing in the model reads these back: they change no
+    // behaviour. The scoreboard holds the chip equal to the model on every
+    // clock, so what is recorded here is what the chip did.
+    typedef struct {
+        bit        exec, go, stall;                // an instruction ran this clock / completed / stalled
+        bit        from_host, from_sm;             // it was injected by a host EXEC / an OUT or MOV EXEC
+        bit [16:0] instr;
+        bit [2:0]  op, hi;
+        bit [4:0]  nbits, delay;                   // IN/OUT bit count 1-16; decoded delay
+        bit [1:0]  ss_count;                       // side-set bits in effect (0, 1, 2)
+        bit        jcond, wait_met, timed_out;
+        bit        refill, tx_empty, rx_full, autopush_now;
+        bit        out_stuff, in_stuff, stuff_err_set, crc_upd;
+        bit [7:0]  stuff_len, crc_len;             // config bytes 17, 18
+        bit [4:0]  pull_th, push_th;               // decoded 1-16
+        bit        pull_raw0, push_raw0;           // threshold byte written as 0 (means 16)
+        bit        out_msb, in_msb;
+        bit [15:0] clkdiv_int;
+        bit [7:0]  clkdiv_frac;
+        bit [18:0] val_we, dir_we;                 // pins this SM writes this clock
+        bit [2:0]  tx_cnt, rx_cnt;                 // FIFO levels before the edge
+    } sm_obs_t;
+
+    typedef struct {
+        bit        in_reset;
+        bit        byte_done;                      // a whole byte arrived on the host link
+        bit [7:0]  byte_val;
+        bit [1:0]  state;                          // link state before that byte (0: it is the command)
+        bit        cs_end;                         // CS_N goes inactive after this clock
+        bit [2:0]  bit_cnt;                        // bits of an unfinished byte at that moment
+        bit        err_tx, err_rx;                 // TX overflow / RX underflow raised by this byte
+        bit [3:0]  fset, fclr;                     // flags set / cleared by the SMs
+        bit [3:0]  ctrl_en;                        // SMs enabled after the edge
+    } host_obs_t;
+
+    sm_obs_t   obs[4];
+    host_obs_t hobs;
+
     // what one SM does this clock (combinational outputs)
     typedef struct {
         bit [18:0] val, val_we, dir, dir_we;
@@ -553,6 +593,45 @@ class pe_ref_model;
                 nx.crc = cf.crc_init & mask;
             else if (c.lc_crc_en && lc_valid && !stuff_slot)          // stuff bits are not data
                 nx.crc = ({c.crc[30:0], 1'b0} ^ (fb ? cf.crc_poly : 32'd0)) & mask;
+
+            // ---- observation for coverage (read by nothing in the model)
+            obs[k] = '{default: 0};
+            obs[k].exec       = exec;
+            obs[k].go         = go;
+            obs[k].stall      = exec && stall;
+            obs[k].from_host  = c.exec_pending && c.exec_host;
+            obs[k].from_sm    = c.exec_pending && !c.exec_host;
+            obs[k].instr      = instr;
+            obs[k].op         = op;
+            obs[k].hi         = hi;
+            obs[k].nbits      = 5'(nbits);
+            obs[k].delay      = delay;
+            obs[k].ss_count   = (cf.ss_count == 2) ? 2'd2 : (cf.ss_count == 1) ? 2'd1 : 2'd0;
+            obs[k].jcond      = jcond;
+            obs[k].wait_met   = wait_met;
+            obs[k].timed_out  = timed_out;
+            obs[k].refill     = refill;
+            obs[k].tx_empty   = tx_empty;
+            obs[k].rx_full    = rx_full;
+            obs[k].autopush_now = autopush_now;
+            obs[k].out_stuff  = out_stuff;
+            obs[k].in_stuff   = in_stuff;
+            obs[k].stuff_err_set = !crc_reset && lc_valid && stuff_slot && lc_bit == c.last_bit && !c.stuff_err;
+            obs[k].crc_upd    = !crc_reset && c.lc_crc_en && lc_valid && !stuff_slot;
+            obs[k].stuff_len  = cf.stuff_len;
+            obs[k].crc_len    = cf.crc_len;
+            obs[k].pull_th    = cf.pull_th;
+            obs[k].push_th    = cf.push_th;
+            obs[k].pull_raw0  = s.cfg[k][15][4:0] == 0;
+            obs[k].push_raw0  = s.cfg[k][16][4:0] == 0;
+            obs[k].out_msb    = cf.out_msb;
+            obs[k].in_msb     = cf.in_msb;
+            obs[k].clkdiv_int = cf.clkdiv_int;
+            obs[k].clkdiv_frac = cf.clkdiv_frac;
+            obs[k].val_we     = o.val_we;
+            obs[k].dir_we     = o.dir_we;
+            obs[k].tx_cnt     = c.tx.cnt;
+            obs[k].rx_cnt     = c.rx.cnt;
         end
     endfunction
 
@@ -569,14 +648,18 @@ class pe_ref_model;
         bit [7:0]  rx_byte;
         bit [3:0]  exists = (4'd1 << nsm) - 1;
 
+        foreach (obs[i]) obs[i] = '{default: 0};    // observation: nothing yet this clock
+        hobs = '{default: 0};
         if (!rst_n) begin                           // the pin resets everything at once
             s = reset_state();
+            hobs.in_reset = 1;
             return;
         end
         if (!s.rst_sync[1]) begin                   // synchronised reset still active
             n = reset_state();
             n.rst_sync = {s.rst_sync[0], 1'b1};
             s = n;
+            hobs.in_reset = 1;
             return;
         end
         n = s;
@@ -653,10 +736,21 @@ class pe_ref_model;
             end
             if (rx_byte_done) host_byte(n, rx_byte, exists);
         end
+        // observation for coverage (read by nothing in the model)
+        hobs.byte_done = rx_byte_done;
+        hobs.byte_val  = rx_byte;
+        hobs.state     = s.state;
+        hobs.cs_end    = cs_active && n.cs_s[1];
+        hobs.bit_cnt   = s.bit_cnt;
+        hobs.err_tx    = n.err_tx_ovf;
+        hobs.err_rx    = n.err_rx_udf;
+        hobs.fset      = fset;
+        hobs.fclr      = fclr;
 
         // ---- program memory (no reset)
         if (s.pmem_we) pmem[s.pmem_waddr] = s.pmem_wdata;
 
+        hobs.ctrl_en = n.ctrl_en;                   // observation for coverage
         s = n;
     endfunction
 
