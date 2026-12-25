@@ -33,6 +33,12 @@
   "//": "next pc (slow corner, -0.077 ns with the default 0.05).",
   "PL_RESIZER_SETUP_SLACK_MARGIN": 0.5,
 
+  "//": "Slew / max-cap repair margin after global placement (default 20). With 20, 198 nets were",
+  "//": "still over the slow-corner limits after routing, three of them on the worst setup path",
+  "//": "(SM1 pc[1] -> pc[0], +0.819 ns). 40 makes the flow strengthen weak drivers earlier.",
+  "DESIGN_REPAIR_MAX_SLEW_PCT": 40,
+  "DESIGN_REPAIR_MAX_CAP_PCT": 40,
+
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
   "LINTER_INCLUDE_PDK_MODELS": 1,
