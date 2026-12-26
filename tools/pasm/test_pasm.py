@@ -74,7 +74,7 @@ def test_side_set_packs_top_bits_of_delay_field():
 # ---- the sample programs from the ISA document ---------------------------------
 @pytest.mark.parametrize("name,words", [
     ("uart_tx", 6), ("uart_rx", 10), ("spi_mode0", 2), ("spi_mode3", 5), ("i2c", 37),
-    ("jtag", 8), ("can_tx", 36), ("can_rx", 5),
+    ("jtag", 8), ("can_tx", 36), ("can_rx", 5), ("can_rx_lc", 64),
 ])
 def test_isa_examples_assemble_with_documented_sizes(name, words):
     a = assemble((EX / f"{name}.pasm").read_text(), name)

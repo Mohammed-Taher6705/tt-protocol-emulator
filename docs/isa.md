@@ -272,6 +272,8 @@ The ISA can express UART, SPI modes 0 and 3, and a full I2C controller, and all 
 | SPI mode 3 | 5 | 4, plus 2 per byte | 1 | 6.25 MHz SCK (rule 33) |
 | I2C controller (command driven: start, repeated start, write, read, stop) | 37 | 21 | 25 | 95 kHz |
 | I2C controller, fast mode | same | 21 | 7 | 340 kHz |
+| CAN 2.0A transmitter (`can_tx`) | 36 | 32 | 3.125 | 500 kbit/s |
+| CAN 2.0A receiver with ACK (`can_rx_lc`) | 64 | 32 | 3.125 | 500 kbit/s |
 
 ### Gaps found
 
@@ -403,6 +405,17 @@ bus_stuck:
 ```
 
 37 words. The earlier 33-word version had no way to write data, read more than one byte or send a repeated START, ran on from STOP into the NACK handler, and changed SDA on the same tick as SCL fell in the error path; `t_i2c` found these on December 20.
+
+### CAN receiver
+
+`can_rx_lc` (64 words, so it runs alone) receives CAN 2.0A frames with the line-coding unit doing the destuffing and the CRC-15, and drives the ACK bit itself. Pins: CAN\_RX = P4 (IN\_BASE), CAN\_TX = P13 (SET\_BASE; SET\_COUNT = 0 makes it listen-only). 32 ticks per bit: 500 kbit/s at div 3.125 and 50 MHz. The RX words per frame are listed at the top of `tools/pasm/examples/can_rx_lc.pasm`; the last one is 0 for a good, acknowledged frame.
+
+- **Counting bits.** `IN PINS` drops stuff bits (rule 28), so the program can't count `IN` instructions. It puts a marker 1 in ISR at the start of each field; only real bits shift it, and the field is complete when the marker reaches bit 15.
+- **Bit timing.** `WAIT` on a falling edge with a timeout restarts the bit timing at every recessive-to-dominant edge. In simulation it accepts senders up to 1% fast or slow.
+- **Errors.** A wrong CRC or a stuff error means no ACK and a last word other than 0. The program then waits for about 10 recessive bits before it looks for the next frame. If the host reads the RX FIFO too slowly, the SM stalls and the frame fails its CRC, so it is never acknowledged by mistake.
+- **Not implemented.** Error frames, arbitration, extended (29-bit) frames, which end as bad frames, and form errors: a dominant CRC delimiter is not detected.
+
+`can_rx` (5 words) is a raw sniffer that fits in memory beside `can_tx`: the host removes the stuff bits and checks the CRC.
 
 ## Design decisions
 

@@ -6,8 +6,8 @@
 ; samples the bus once per bit in the middle of the bit, and autopush delivers 16 samples per RX word
 ; (first sample in the top bit of the first word). The host removes stuff bits and checks the CRC.
 ;
-; Why not use the line-coding unit here: 'in pins' drops stuff bits, so the program cannot tell how
-; many bits it has really received, and it has no way to find the end of the CRC.
+; This is the small sniffer: 5 words, so it fits beside can_tx, but it never acknowledges a frame.
+; can_rx_lc.pasm is the full receiver: destuffing and CRC in the line-coding unit, and an ACK.
 .program can_rx
 .wrap_target
     pull block                  ; arm: number of samples - 1

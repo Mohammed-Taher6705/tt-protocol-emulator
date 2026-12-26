@@ -40,6 +40,7 @@ set ALL_TESTS {
     t_lc_tx
     t_lc_rx
     t_can_tx
+    t_can_rx
     t_uart
     t_spi
     t_i2c

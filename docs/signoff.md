@@ -30,3 +30,12 @@ The January 3 task in the [verification plan](verification_plan.md): "all tests 
 | --- | --- | --- |
 | Verification sign-off | Mai Fakhry | 24/12/2026 |
 | Verification sign-off | Mohammed Magdy | 24/12/2026 |
+
+## After sign-off
+
+Work added after the signatures above. The RTL is unchanged.
+
+**CAN receive (December 26, F26, priority 3).** `can_rx_lc.pasm` receives and acknowledges CAN 2.0A frames with the line-coding unit.
+
+- QuestaSim: new test `t_can_rx`; `do run.do all` passes 19 of 19 (December 26). The 200 random seeds and the coverage run were not repeated, because neither the RTL nor `t_random` changed.
+- cocotb: 2 new chip tests, 19 of 19 pass in Icarus. Both also pass on the hardened netlist of `c4eb4a6` in a local run; CI `gl_test` to confirm on the commit that adds them.

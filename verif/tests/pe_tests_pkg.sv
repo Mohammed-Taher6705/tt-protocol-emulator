@@ -19,6 +19,7 @@ package pe_tests_pkg;
     `include "t_lc_tx.svh"
     `include "t_lc_rx.svh"
     `include "t_can_tx.svh"
+    `include "t_can_rx.svh"
     `include "t_uart.svh"
     `include "t_spi.svh"
     `include "t_i2c.svh"
@@ -41,6 +42,7 @@ package pe_tests_pkg;
             "t_lc_tx":         begin t_lc_tx         t = new(env); return t; end
             "t_lc_rx":         begin t_lc_rx         t = new(env); return t; end
             "t_can_tx":        begin t_can_tx        t = new(env); return t; end
+            "t_can_rx":        begin t_can_rx        t = new(env); return t; end
             "t_uart":          begin t_uart          t = new(env); return t; end
             "t_spi":           begin t_spi           t = new(env); return t; end
             "t_i2c":           begin t_i2c           t = new(env); return t; end

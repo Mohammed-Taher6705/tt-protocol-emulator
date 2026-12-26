@@ -4,7 +4,7 @@
 
 Everything goes through the real pins: the host SPI link on ui_in[2:0] /
 uo_out[7] loads programs, configures the SMs and moves data. The protocol tests
-(UART TX and RX, SPI modes 0 and 3, I2C, JTAG) check the chip against target
+(UART TX and RX, SPI modes 0 and 3, I2C, JTAG, CAN) check the chip against target
 models in Python; the rest check host-link and register corner cases. In CI the
 gl_test job runs the same tests on the hardened netlist.
 """
@@ -929,3 +929,180 @@ async def test_i2c_write_read_nack(dut):
     assert tgt["events"][-1] == "P", "no STOP after the NACK"
     done = True
     await t
+
+
+# ---------------------------------------------------------------- CAN transmit and receive (F26)
+# Both programs use the line-coding unit for stuffing and CRC-15. can_rx_lc fills the whole
+# program memory, so the sender and the receiver are loaded one after the other.
+
+CAN_TX_PROG = [0x080A0, 0x0A026, 0x0A0A3, 0x0E061, 0x0E066, 0x080A0, 0x06F01, 0x00FC6,
+               0x080A0, 0x0606D, 0x06F01, 0x00FCA, 0x00033, 0x0004E, 0x080A0, 0x06068,
+               0x06F01, 0x00FD0, 0x0004E, 0x0E062, 0x0A0C7, 0x06061, 0x06F01, 0x00FD6,
+               0x0A0CB, 0x07D01, 0x0A02E, 0x0005D, 0x07F01, 0x0E060, 0x0F601, 0x04701,
+               0x0E02A, 0x0EF01, 0x10F41, 0x08020]   # can_tx.pasm (36 words)
+CAN_RX_LC = [0x0E028, 0x0E05F, 0x12004, 0x000E5, 0x00000, 0x00041, 0x0E061, 0x0E066,
+             0x0C083, 0x0E020, 0x0E048, 0x0A0A2, 0x02B04, 0x04001, 0x0A0C5, 0x06041,
+             0x00092, 0x0071A, 0x08020, 0x0A049, 0x0007E, 0x0E041, 0x0A0A2, 0x04067,
+             0x0015A, 0x04061, 0x0E051, 0x12024, 0x000ED, 0x0090D, 0x120C3, 0x100F0,
+             0x0B627, 0x04001, 0x0A045, 0x10085, 0x11C01, 0x0A0C4, 0x0606D, 0x06041,
+             0x0A0A1, 0x04041, 0x0A025, 0x10A4D, 0x0FF00, 0x0E001, 0x08020, 0x00000,
+             0x0C003, 0x06068, 0x06041, 0x10099, 0x06062, 0x06041, 0x1007B, 0x0E028,
+             0x1001C, 0x0E320, 0x1001C, 0x06123, 0x0E041, 0x0A0A2, 0x04067, 0x00A0D]   # can_rx_lc.pasm (64 words)
+CAN_DIV = 8                                    # 32 ticks per bit: 256 clocks, slow enough for the host link
+CAN_BIT = 32 * CAN_DIV
+
+
+def can_line(can_id, data, rtr=0, dlc=None):
+    """A CAN 2.0A frame from SOF to the CRC delimiter as it appears on the bus, and its CRC."""
+    def msb(v, n):
+        return [(v >> (n - 1 - i)) & 1 for i in range(n)]
+    f = [0] + msb(can_id, 11) + [rtr, 0, 0] + msb(len(data) if dlc is None else dlc, 4)
+    f += [b for d in data for b in msb(d, 8)]
+    crc = crc_model(f, 15, 0x4599)
+    # stuffing the delimiter too inserts the stuff bit due after the last CRC bit, if there is one
+    return stuff(f + msb(crc, 15) + [1], 5), crc
+
+
+def can_words(can_id, data, crc, rtr=0, dlc=None):
+    """What can_rx_lc reports for a good frame (see can_rx_lc.pasm)."""
+    return ([0x8000 | can_id, 0x8000 | rtr << 6 | (len(data) if dlc is None else dlc)]
+            + [0x8000 | d for d in data] + [0x8000 | crc >> 7, 0x8000 | crc & 0x7F, 0])
+
+
+async def can_sm(host, prog, set_count=1):
+    """Load a CAN program into SM0 with CAN_TX = P13 recessive and CAN_RX = P4, and start it."""
+    await host.write_regs(CTRL, [0x00])
+    await host.write_pmem(0, prog)
+    await host.write_regs(0x20, cfg_block(clkdiv=CAN_DIV, wrap_top=len(prog) - 1, set_base=13, set_count=1,
+                                          out_base=13, out_count=1, in_base=4, out_msb=1, in_msb=1)
+                          + [5, 15, 0, 0x99, 0x45, 0, 0, 0, 0, 0, 0])  # STUFF_LEN, CRC_LEN, CRC_POLY, CRC_INIT
+    await host.exec(0, SET_PINS_1)
+    await host.write_regs(0x27, [set_count])                          # SET_COUNT 0 = listen only
+    await host.write_regs(CTRL, [0x11])
+
+
+async def can_rx_words(host, n):
+    words = []
+    while len(words) < n:
+        await wait_rx(host)
+        words += await host.read_rx(0)
+    return words
+
+
+async def acks(dut, log):
+    """Record every dominant level on P13 (uo_out[5]) as [start clock, length]."""
+    t, last = 0, 1
+    while True:
+        await FallingEdge(dut.clk)
+        t += 1
+        v = pin(dut.uo_out, 5)
+        if last and not v:
+            log.append([t, 0])
+        if not v:
+            log[-1][1] += 1
+        last = v
+
+
+@cocotb.test()
+async def test_can_rx_lc_ack_error_and_listen_only(dut):
+    """F26: can_rx_lc.pasm. A data frame with long runs and a remote frame are reported word for
+    word and acknowledged with one dominant bit in the ACK slot. A frame with one wrong bit is
+    reported as bad and not acknowledged, the next one is good again. With SET_COUNT = 0 the
+    receiver reports a good frame but never drives the bus."""
+    await reset(dut)
+    host, uio = Host(dut), Uio(dut)
+    uio.set(4, 1)
+    await can_sm(host, CAN_RX_LC)
+    log = []
+    watch = cocotb.start_soon(acks(dut, log))
+    await ClockCycles(dut.clk, 12 * CAN_BIT)                          # bus idle
+
+    async def bus(line):
+        for b in line:
+            uio.set(4, b)
+            await ClockCycles(dut.clk, CAN_BIT)
+        n = len(log)                                                  # ACK slot starts here
+        await ClockCycles(dut.clk, CAN_BIT // 2)
+        ack = 1 - pin(dut.uo_out, 5)                                  # the sender samples mid-slot
+        await ClockCycles(dut.clk, CAN_BIT)
+        assert pin(dut.uo_out, 5) == 1, "ACK longer than its slot"
+        assert len(log) == n + ack and (not ack or abs(log[-1][1] - CAN_BIT) <= CAN_DIV), "ACK is not one bit"
+        await ClockCycles(dut.clk, 10 * CAN_BIT - CAN_BIT // 2)       # end of frame, intermission
+        return ack
+
+    async def frame(line, n):
+        rx = cocotb.start_soon(can_rx_words(host, n))
+        ack = await bus(line)
+        return ack, await rx
+
+    data = [0x00, 0xFF, 0xA5]
+    line, crc = can_line(0x123, data)
+    want = can_words(0x123, data, crc)
+    assert await frame(line, len(want)) == (1, want), "data frame"
+
+    r_line, r_crc = can_line(0x7FF, [], rtr=1, dlc=4)
+    r_want = can_words(0x7FF, [], r_crc, rtr=1, dlc=4)
+    assert await frame(r_line, len(r_want)) == (1, r_want), "remote frame"
+
+    bad = list(line)
+    p = 45                                                            # in the data field
+    bad[p] ^= 1
+    ack, got = await frame(bad, len(want))
+    assert ack == 0 and got[-1] != 0 and got != want, "a corrupted frame was accepted"
+    await ClockCycles(dut.clk, 12 * CAN_BIT)
+
+    await host.write_regs(0x27, [0])                                  # listen only
+    n = len(log)
+    assert await frame(line, len(want)) == (0, want), "listen only"
+    assert len(log) == n, "listen only: P13 was driven"
+    watch.cancel()
+
+
+@cocotb.test()
+async def test_can_tx_to_can_rx_lc(dut):
+    """F26, end to end: can_tx.pasm sends an 8-byte frame; its waveform on P13 is recorded clock by
+    clock and played back into P4 for can_rx_lc.pasm, which must report the same ID and data and
+    acknowledge it. can_tx stretches the bit before each new field by a few ticks, so this also
+    checks the receiver's resynchronisation."""
+    can_id, data = 0x555, [0x00, 0xFF, 0xF8, 0x07, 0x12, 0x34, 0x80, 0x01]
+    await reset(dut)
+    host, uio = Host(dut), Uio(dut)
+    uio.set(4, 1)
+    await can_sm(host, CAN_TX_PROG)
+    wave = []                                                         # [level, clocks]
+
+    async def record():
+        while True:
+            await FallingEdge(dut.clk)
+            v = pin(dut.uo_out, 5)
+            if not wave and v:
+                continue                                              # starts at the start of frame
+            if wave and wave[-1][0] == v:
+                wave[-1][1] += 1
+            else:
+                wave.append([v, 1])
+    rec = cocotb.start_soon(record())
+    for w in [len(data), can_id << 4 | len(data) >> 3, len(data) & 7] + data:
+        while (await host.read_regs(FIFO_STAT, 1))[0] & 0x01:         # TX FIFO full
+            pass
+        await host.write_tx(0, [w])
+    await wait_rx(host, tries=400)
+    assert await host.read_rx(0) == [1], "can_tx: nobody acknowledged this frame"
+    rec.cancel()
+
+    line, crc = can_line(can_id, data)
+    want = can_words(can_id, data, crc)
+    uio.set(4, 1)
+    await can_sm(host, CAN_RX_LC)
+    log = []
+    watch = cocotb.start_soon(acks(dut, log))
+    await ClockCycles(dut.clk, 12 * CAN_BIT)
+    rx = cocotb.start_soon(can_rx_words(host, len(want)))
+    for level, clocks in wave:
+        uio.set(4, level)
+        await ClockCycles(dut.clk, clocks)
+    got = await rx
+    await ClockCycles(dut.clk, 2 * CAN_BIT)
+    assert got == want, f"received {[hex(v) for v in got]}, sent {[hex(v) for v in want]}"
+    assert len(log) == 1 and abs(log[0][1] - CAN_BIT) <= CAN_DIV, f"ACK pulses {log}"
+    watch.cancel()
